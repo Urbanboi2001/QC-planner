@@ -2733,60 +2733,7 @@ class AllocationMatrixTab(QWidget):
 
 
 # ---- Simple bar chart widget (Qt painter) ------------------------------
-class BarChartWidget(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.data = []  # list of (label, value)
 
-    def setData(self, mapping: dict[str, int]):
-        self.data = sorted(mapping.items(), key=lambda x: -x[1])
-        self.update()
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
-        if not self.data:
-            return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect()
-
-        left_margin = 60
-        bottom_margin = 30
-        top_margin = 10
-        right_margin = 10
-
-        width = rect.width() - left_margin - right_margin
-        height = rect.height() - top_margin - bottom_margin
-        if width <= 0 or height <= 0:
-            return
-
-        n = len(self.data)
-        max_val = max(v for _, v in self.data) or 1
-        bar_width = width / max(n, 1) * 0.6
-        step = width / max(n, 1)
-
-        for i, (label, value) in enumerate(self.data):
-            x_center = left_margin + i * step + step / 2
-            bar_h = height * (value / max_val)
-            x = x_center - bar_width / 2
-            y = top_margin + (height - bar_h)
-            bar_rect = QRectF(x, y, bar_width, bar_h)
-
-            painter.setBrush(QColor("#2563eb"))
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawRect(bar_rect)
-
-            painter.setPen(QColor("#ffffff"))
-            painter.drawText(
-                QRectF(x, rect.height() - bottom_margin + 2, bar_width, bottom_margin),
-                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-                label
-            )
-            painter.drawText(
-                QRectF(x, y - 16, bar_width, 14),
-                Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
-                str(value)
-            )
 
 
 # ---- Analytics Tab -----------------------------------------------------
@@ -2797,8 +2744,8 @@ class AnalyticsTab(QWidget):
 
         self.model_type_status = SimpleDFModel()
         self.model_week_status = SimpleDFModel()
-        self.bar_chart = BarChartWidget()
 
+        # Layouts
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(16, 16, 16, 16)
         main_layout.setSpacing(10)
@@ -2816,43 +2763,123 @@ class AnalyticsTab(QWidget):
         filter_layout.addStretch(1)
         main_layout.addLayout(filter_layout)
 
-        # Top: status by sample type & week
-        top_layout = QHBoxLayout()
+        # Tabs for different analytics views
+        self.tabs = QTabWidget()
+        main_layout.addWidget(self.tabs)
 
-        type_layout = QVBoxLayout()
-        type_layout.addWidget(QLabel("Samples by Status & Sample type"))
-        self.view_type = QTableView()
-        self.view_type.setModel(self.model_type_status)
-        self.view_type.verticalHeader().setVisible(False)
-        self.view_type.horizontalHeader().setStretchLastSection(True)
-        type_layout.addWidget(self.view_type)
-        top_layout.addLayout(type_layout, 1)
+        # Tab 1: Project Overview (Existing)
+        self.tab_overview = QWidget()
+        self._init_overview_ui()
+        self.tabs.addTab(self.tab_overview, "Project Overview")
 
-        week_layout = QVBoxLayout()
-        week_layout.addWidget(QLabel("Samples by Status & Week"))
-        self.view_week = QTableView()
-        self.view_week.setModel(self.model_week_status)
-        self.view_week.verticalHeader().setVisible(False)
-        self.view_week.horizontalHeader().setStretchLastSection(True)
-        week_layout.addWidget(self.view_week)
-        top_layout.addLayout(week_layout, 1)
+        # Tab 2: Analyst Performance (New)
+        self.tab_performance = QWidget()
+        self._init_performance_ui()
+        self.tabs.addTab(self.tab_performance, "Analyst Performance")
 
-        main_layout.addLayout(top_layout, 2)
-
-        # Bottom: bar chart + analysts available
-        chart_layout = QVBoxLayout()
-        chart_layout.addWidget(QLabel("Allocation bar chart (samples per analyst)"))
-        chart_layout.addWidget(self.bar_chart, 1)
-        self.label_analysts_avail = QLabel("Analysts available: 0")
-        chart_layout.addWidget(self.label_analysts_avail)
-        main_layout.addLayout(chart_layout, 2)
-
+        # Connect signals
         self.refresh_btn.clicked.connect(self.refresh_all)
         self.year_combo.currentIndexChanged.connect(self.refresh_all)
         self.month_combo.currentIndexChanged.connect(self.refresh_all)
 
         self.populate_year_month()
         self.refresh_all()
+
+    def _init_overview_ui(self):
+        layout = QVBoxLayout(self.tab_overview)
+        
+        # 1. Plan Progress Section
+        progress_group = QWidget()
+        pg_layout = QHBoxLayout(progress_group)
+        pg_layout.setContentsMargins(0,0,0,0)
+        
+        self.lbl_progress = QLabel("Plan Progress: 0 / 0 (0%)")
+        self.lbl_progress.setStyleSheet("font-weight: bold; font-size: 14px;")
+        pg_layout.addWidget(self.lbl_progress)
+        
+        pg_layout.addStretch(1)
+        
+        self.lbl_tat_summary = QLabel("Avg TAT: N/A")
+        self.lbl_tat_summary.setStyleSheet("font-weight: bold; color: #2563eb;")
+        pg_layout.addWidget(self.lbl_tat_summary)
+        
+        layout.addWidget(progress_group)
+
+        # 2. Main Tables Area (Status & TAT)
+        tables_layout = QHBoxLayout()
+
+        # Status by Sample Type
+        type_layout = QVBoxLayout()
+        type_layout.addWidget(QLabel("Samples by Status"))
+        self.view_type = QTableView()
+        self.view_type.setModel(self.model_type_status)
+        self.view_type.verticalHeader().setVisible(False)
+        self.view_type.horizontalHeader().setStretchLastSection(True)
+        type_layout.addWidget(self.view_type)
+        tables_layout.addLayout(type_layout, 1)
+
+        # TAT Table
+        tat_layout = QVBoxLayout()
+        tat_layout.addWidget(QLabel("Turnaround Time (Days)"))
+        self.table_tat = QTableWidget()
+        self.table_tat.setColumnCount(2)
+        self.table_tat.setHorizontalHeaderLabels(["Sample Type", "Avg Days"])
+        self.table_tat.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        tat_layout.addWidget(self.table_tat)
+        tables_layout.addLayout(tat_layout, 1)
+
+        layout.addLayout(tables_layout, 2)
+
+        # 3. Bottom: Status Summary Dashboard
+        summary_group = QWidget()
+        summary_group.setStyleSheet("background-color: #f1f5f9; border-radius: 8px;")
+        sg_layout = QHBoxLayout(summary_group)
+        sg_layout.setContentsMargins(16, 16, 16, 16)
+        
+        # Helper to create metric card
+        def create_card(title, value_lbl_ref):
+            card = QVBoxLayout()
+            t = QLabel(title)
+            t.setStyleSheet("color: #64748b; font-size: 14px; font-weight: bold;")
+            v = QLabel("0")
+            v.setStyleSheet("color: #0f172a; font-size: 24px; font-weight: bold;")
+            card.addWidget(t, 0, Qt.AlignmentFlag.AlignCenter)
+            card.addWidget(v, 0, Qt.AlignmentFlag.AlignCenter)
+            value_lbl_ref.append(v)
+            return card
+
+        self.lbl_summary_vals = []
+        
+        # 1- Pending
+        sg_layout.addLayout(create_card("TOTAL PENDING", self.lbl_summary_vals))
+        # 2- Allocated
+        sg_layout.addLayout(create_card("IN PROGRESS", self.lbl_summary_vals))
+        # 3- Completed
+        sg_layout.addLayout(create_card("COMPLETED", self.lbl_summary_vals))
+        # 4- Total Flags
+        sg_layout.addLayout(create_card("TOTAL FLAGS", self.lbl_summary_vals))
+        
+        layout.addWidget(summary_group, 1)
+
+    def _init_performance_ui(self):
+        layout = QVBoxLayout(self.tab_performance)
+        layout.setSpacing(12)
+
+        # Table 1: Tests & Batches
+        layout.addWidget(QLabel("<b>Analyst Productivity & Availability</b>"))
+        self.table_prod = QTableWidget()
+        self.table_prod.setColumnCount(4) # Added Days Avail
+        self.table_prod.setHorizontalHeaderLabels(["Analyst", "Tests (Cells)", "Batches (Unique)", "Days Avail"])
+        self.table_prod.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.table_prod)
+
+        # Table 2: Quality Flags
+        layout.addWidget(QLabel("<b>Quality Flags (OOS / OOT / DEV)</b>"))
+        self.table_quality = QTableWidget()
+        self.table_quality.setColumnCount(4)
+        self.table_quality.setHorizontalHeaderLabels(["Analyst", "OOS", "OOT", "DEV"])
+        self.table_quality.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        layout.addWidget(self.table_quality)
 
     def _get_filtered_df(self):
         df = self.planner_tab.base_model._df
@@ -2863,11 +2890,17 @@ class AnalyticsTab(QWidget):
         month = self.month_combo.currentText()
 
         f = df.copy()
+        mask = pd.Series(True, index=f.index)
+        
+        # We need to filter based on date columns if Year/Month cols don't exist?
+        # The original code assumed "Year" and "Month" columns existed in the DF. 
+        # If they don't, the filter does nothing. Assuming they are derived columns or exist.
         if "Year" in f.columns and year and year != "All":
-            f = f[f["Year"].astype(str) == year]
+            mask &= (f["Year"].astype(str) == year)
         if "Month" in f.columns and month and month != "All":
-            f = f[f["Month"].astype(str) == month]
-        return f
+            mask &= (f["Month"].astype(str) == month)
+            
+        return f[mask]
 
     def populate_year_month(self):
         df = self.planner_tab.base_model._df
@@ -2884,10 +2917,11 @@ class AnalyticsTab(QWidget):
         self.month_combo.addItems(months)
 
     def refresh_all(self):
+        self.refresh_plan_progress()
         self.refresh_status_by_type()
-        self.refresh_status_by_week()
-        self.refresh_allocations()
-        self.refresh_analysts_available()
+        self.refresh_tat_stats()
+        self.refresh_summary_counters()
+        self.refresh_performance_stats()
 
     def _find_col(self, df: pd.DataFrame, candidates: list[str]) -> str | None:
         cols_lc = {str(c).strip().lower(): c for c in df.columns}
@@ -2895,6 +2929,140 @@ class AnalyticsTab(QWidget):
             if cand in cols_lc:
                 return cols_lc[cand]
         return None
+
+    def refresh_plan_progress(self):
+        df = self._get_filtered_df()
+        if df is None or df.empty:
+            self.lbl_progress.setText("Plan Progress: No Data")
+            return
+            
+        status_col = DataFrameModel.STATUS_COL_NAME
+        if status_col not in df.columns:
+            self.lbl_progress.setText("Plan Progress: N/A")
+            return
+            
+        total = len(df)
+        completed = len(df[df[status_col].astype(str).str.lower() == "completed"])
+        pct = (completed / total * 100) if total > 0 else 0
+        
+        self.lbl_progress.setText(f"Plan Progress: {completed} / {total} ({int(pct)}%)")
+
+    def refresh_tat_stats(self):
+        df = self._get_filtered_df()
+        if df is None or df.empty:
+            self.table_tat.setRowCount(0)
+            self.lbl_tat_summary.setText("Avg TAT: N/A")
+            return
+
+        # Identify columns
+        rec_col = self._find_col(df, ["received on", "received date", "date received", "actual received on"])
+        rel_col = self._find_col(df, ["released on", "released date", "date released", "completed on"])
+        sample_col = self._find_col(df, ["sample type", "sample_type"])
+
+        if not rec_col or not rel_col:
+            self.table_tat.setRowCount(0)
+            self.lbl_tat_summary.setText("Avg TAT: N/A")
+            return
+
+        # Calculate TAT
+        try:
+            rec_dt = pd.to_datetime(df[rec_col], errors="coerce")
+            rel_dt = pd.to_datetime(df[rel_col], errors="coerce")
+            
+            # TAT in days
+            valid = rec_dt.notna() & rel_dt.notna()
+            tat_days = (rel_dt[valid] - rec_dt[valid]).dt.days
+            
+            if len(tat_days) == 0:
+                self.table_tat.setRowCount(0)
+                self.lbl_tat_summary.setText("Avg TAT: 0 days")
+                return
+
+            overall_avg = tat_days.mean()
+            self.lbl_tat_summary.setText(f"Avg TAT: {overall_avg:.1f} days")
+
+            # Group by sample type if possible
+            if sample_col:
+                tmp = pd.DataFrame({
+                    "type": df.loc[valid, sample_col], 
+                    "tat": tat_days
+                })
+                tmp["type"] = tmp["type"].astype(str).replace("nan", "Unknown")
+                
+                grp = tmp.groupby("type")["tat"].mean()
+                
+                self.table_tat.setRowCount(len(grp))
+                for r, (stype, avg) in enumerate(grp.items()):
+                    self.table_tat.setItem(r, 0, QTableWidgetItem(str(stype)))
+                    self.table_tat.setItem(r, 1, QTableWidgetItem(f"{avg:.1f}"))
+            else:
+                self.table_tat.setRowCount(1)
+                self.table_tat.setItem(0, 0, QTableWidgetItem("All Samples"))
+                self.table_tat.setItem(0, 1, QTableWidgetItem(f"{overall_avg:.1f}"))
+
+        except Exception as e:
+            print("TAT Calc error:", e)
+            self.table_tat.setRowCount(0)
+
+    def refresh_summary_counters(self):
+        df = self._get_filtered_df()
+        alloc = self.planner_tab.base_model._alloc
+        
+        # Defaults
+        pending = 0
+        allocated = 0
+        completed = 0
+        total_flags = 0
+        
+        if df is not None and not df.empty:
+            status_col = DataFrameModel.STATUS_COL_NAME if DataFrameModel.STATUS_COL_NAME in df.columns else None
+            if status_col:
+                s_lc = df[status_col].astype(str).str.lower().fillna("")
+                pending = len(df[~s_lc.isin(["allocated", "completed", "released"])]) # Heuristic
+                # A better way for Pending: Total - (Allocated + Completed)
+                # But "Allocated" status in DF might not be updated until saved?
+                # Let's rely on 'status' column values mostly.
+                # Common statuses: "Pending", "Allocated", "Completed", "Released"
+                
+                completed = len(df[s_lc.isin(["completed", "released"])])
+                allocated = len(df[s_lc == "allocated"])
+                
+                # 'Pending' might be empty string or 'Pending'
+                pending = len(df) - completed - allocated
+                if pending < 0: pending = 0
+        
+        # Count Flags (OOS/OOT/DEV) in the filtered period
+        # Alloc dictionary has flags.
+        if alloc:
+            # We need to filter alloc items by date again
+            for (row, col), info in alloc.items():
+                date_str = info.get("date")
+                if not self._is_date_in_filter(date_str):
+                    continue
+                
+                # Check history too?
+                # If we want "Total Flag EVENTS", we should check history.
+                # If we want "Current Flags in system", we check current state.
+                # "Total Flags... per month" implies events.
+                items = [info]
+                if "history" in info:
+                    items.extend(info["history"])
+                    
+                for item in items:
+                    d_str = item.get("date")
+                    if not self._is_date_in_filter(d_str):
+                        continue
+                    flag = item.get("flag")
+                    if flag in ["OOS", "OOT", "DEV"]:
+                        total_flags += 1
+
+        # Update labels
+        # 0: Pending, 1: In Progress, 2: Completed, 3: Flags
+        if len(self.lbl_summary_vals) >= 4:
+            self.lbl_summary_vals[0].setText(str(pending))
+            self.lbl_summary_vals[1].setText(str(allocated))
+            self.lbl_summary_vals[2].setText(str(completed))
+            self.lbl_summary_vals[3].setText(str(total_flags))
 
     def refresh_status_by_type(self):
         df = self._get_filtered_df()
@@ -2909,10 +3077,13 @@ class AnalyticsTab(QWidget):
         if not sample_col:
             self.model_type_status.setDataFrame(pd.DataFrame())
             return
-        g = df.groupby([sample_col, status_col]).size().unstack(fill_value=0).reset_index()
-        g = g.rename(columns={sample_col: "Sample type"})
-        self.model_type_status.setDataFrame(g)
-        self.view_type.resizeColumnsToContents()
+        try:
+            g = df.groupby([sample_col, status_col]).size().unstack(fill_value=0).reset_index()
+            g = g.rename(columns={sample_col: "Sample type"})
+            self.model_type_status.setDataFrame(g)
+            self.view_type.resizeColumnsToContents()
+        except:
+             self.model_type_status.setDataFrame(pd.DataFrame())
 
     def refresh_status_by_week(self):
         df = self._get_filtered_df()
@@ -2927,47 +3098,14 @@ class AnalyticsTab(QWidget):
         if not week_col:
             self.model_week_status.setDataFrame(pd.DataFrame())
             return
-        g = df.groupby([week_col, status_col]).size().unstack(fill_value=0).reset_index()
-        g = g.rename(columns={week_col: "Week"})
-        self.model_week_status.setDataFrame(g)
-        self.view_week.resizeColumnsToContents()
+        try:
+            g = df.groupby([week_col, status_col]).size().unstack(fill_value=0).reset_index()
+            g = g.rename(columns={week_col: "Week"})
+            self.model_week_status.setDataFrame(g)
+            self.view_week.resizeColumnsToContents()
+        except:
+            self.model_week_status.setDataFrame(pd.DataFrame())
 
-    def refresh_allocations(self):
-        df = self._get_filtered_df()
-        base_df = self.planner_tab.base_model._df
-        alloc = self.planner_tab.base_model._alloc
-        if df is None or df.empty or not alloc or base_df is None or base_df.empty:
-            self.bar_chart.setData({})
-            return
-
-        # valid rows (by index) in filtered df
-        valid_rows = set(df.index.tolist())
-
-        # count samples per analyst (by sample key)
-        sample_key_idx = self.planner_tab.base_model.get_sample_key_index()
-        samples_by_analyst: dict[str, set[str]] = {}
-
-        for (r, _c), info in alloc.items():
-            if r not in valid_rows:
-                continue
-            analyst = info.get("analyst")
-            if not analyst:
-                continue
-            if sample_key_idx < 0 or sample_key_idx >= base_df.shape[1]:
-                sample_key = f"row_{r}"
-            else:
-                val = base_df.iat[r, sample_key_idx]
-                sample_key = "" if pd.isna(val) else str(val).strip()
-                if not sample_key:
-                    sample_key = f"row_{r}"
-            samples_by_analyst.setdefault(analyst, set()).add(sample_key)
-
-        if not samples_by_analyst:
-            self.bar_chart.setData({})
-            return
-
-        mapping = {a: len(s) for a, s in samples_by_analyst.items()}
-        self.bar_chart.setData(mapping)
 
     def refresh_analysts_available(self):
         year = self.year_combo.currentText()
@@ -2975,26 +3113,160 @@ class AnalyticsTab(QWidget):
 
         available = set()
         for (name, d), shift in SHIFT_DATA.items():
-            if not shift:
-                continue
+            if not shift: continue
             code = str(shift).strip().upper()
-            if code in UNAVAILABLE_CODES:
+            if code in UNAVAILABLE_CODES: continue
+            
+            if not self._is_date_in_filter(d, use_month_year=(year, month)):
                 continue
-            try:
-                dt = pd.to_datetime(d, format="%d-%b-%y", errors="coerce")
-            except Exception:
-                dt = pd.to_datetime(d, errors="coerce")
-            if dt is None or dt is pd.NaT:
-                continue
-            if year and year != "All":
-                if str(dt.year) != str(year):
-                    continue
-            if month and month != "All":
-                if str(dt.month) != str(month) and dt.strftime("%b") != str(month) and dt.strftime("%B") != str(month):
-                    continue
+                
             available.add(name)
 
         self.label_analysts_avail.setText(f"Analysts available: {len(available)}")
+
+    def refresh_performance_stats(self):
+        # New KPIs: Tests (Cells), Batches, Quality Flags
+        base_df = self.planner_tab.base_model._df
+        alloc = self.planner_tab.base_model._alloc
+        if base_df is None or base_df.empty or not alloc:
+            self.table_prod.setRowCount(0)
+            self.table_quality.setRowCount(0)
+            return
+
+        perf_data = {} # {analyst: {tests: 0, batches: set()}}
+        flag_data = {} # {analyst: {OOS: 0, OOT: 0, DEV: 0}}
+        
+        batch_col_idx = -1
+        # Find batch column
+        candidates = ["batch no", "batch", "batch_no", "batch number", "sfg batch no", "batch no.", "lot no", "lot number", "ar no", "ar number"]
+        cols_lc = {str(c).strip().lower(): i for i, c in enumerate(base_df.columns)}
+        for c in candidates:
+            if c in cols_lc:
+                batch_col_idx = cols_lc[c]
+                break
+
+        for (row, col), info in alloc.items():
+            # Process current + history
+            items = [info]
+            if "history" in info:
+                # History is list of dicts
+                items.extend(info["history"])
+                
+            for item in items:
+                analyst = item.get("analyst")
+                date_str = item.get("date")
+                if not analyst or not date_str:
+                    continue
+                
+                # Check filter
+                if not self._is_date_in_filter(date_str):
+                    continue
+                    
+                # Init
+                if analyst not in perf_data: 
+                    perf_data[analyst] = {"tests": 0, "batches": set()}
+                if analyst not in flag_data:
+                    flag_data[analyst] = {"OOS": 0, "OOT": 0, "DEV": 0}
+                    
+                perf_data[analyst]["tests"] += 1
+                if batch_col_idx != -1 and 0 <= row < len(base_df):
+                    val = base_df.iat[row, batch_col_idx]
+                    if not pd.isna(val):
+                        perf_data[analyst]["batches"].add(str(val).strip())
+                        
+                # Flags
+                flag = item.get("flag")
+                if flag in ["OOS", "OOT", "DEV"]:
+                    flag_data[analyst][flag] += 1
+        
+        # Calculate Days Available
+        days_avail_map = self._calculate_days_available()
+
+        # Fill Tables
+        self._fill_table(self.table_prod, perf_data, "prod", days_avail_map)
+        self._fill_table(self.table_quality, flag_data, "qual")
+
+    def _calculate_days_available(self) -> dict[str, int]:
+        year = self.year_combo.currentText()
+        month = self.month_combo.currentText()
+        
+        counts = {}
+        
+        for (name, d), shift in SHIFT_DATA.items():
+            if not shift: continue
+            code = str(shift).strip().upper()
+            if code in UNAVAILABLE_CODES: continue
+            
+            # Check filter
+            if not self._is_date_in_filter(d, use_month_year=(year, month)):
+                continue
+                
+            counts[name] = counts.get(name, 0) + 1
+            
+        return counts
+
+    def _is_date_in_filter(self, date_str, use_month_year=None):
+        if not date_str: return False
+        
+        if use_month_year:
+            year_filter, month_filter = use_month_year
+        else:
+            year_filter = self.year_combo.currentText()
+            month_filter = self.month_combo.currentText()
+
+        if year_filter == "All" and month_filter == "All":
+            return True
+
+        try:
+            # parsing can be slow, but volume usually low
+            dt = pd.to_datetime(date_str, errors="coerce")
+            if pd.isna(dt): return False
+            
+            if year_filter != "All":
+                if str(dt.year) != year_filter:
+                    return False
+            if month_filter != "All":
+                # Check Name (Dec, December) or Number (12)
+                m_str = str(dt.month)
+                m_name = dt.strftime("%b") # Dec
+                m_full = dt.strftime("%B") # December
+                if month_filter not in [m_str, m_name, m_full]:
+                    return False
+            return True
+        except:
+            return False
+
+    def _fill_table(self, table, data, mode, extra_map=None):
+        table.setRowCount(0)
+        analysts = sorted(data.keys())
+        table.setRowCount(len(analysts))
+        for r, name in enumerate(analysts):
+            table.setItem(r, 0, QTableWidgetItem(str(name)))
+            
+            if mode == "prod":
+                tests = data[name]["tests"]
+                batches = len(data[name]["batches"])
+                days = extra_map.get(name, 0) if extra_map else 0
+                
+                table.setItem(r, 1, QTableWidgetItem(str(tests)))
+                table.setItem(r, 2, QTableWidgetItem(str(batches)))
+                table.setItem(r, 3, QTableWidgetItem(str(days)))
+            else:
+                oos = data[name]["OOS"]
+                oot = data[name]["OOT"]
+                dev = data[name]["DEV"]
+                
+                item_oos = QTableWidgetItem(str(oos))
+                if oos > 0: item_oos.setForeground(QBrush(QColor("#ef4444"))) # Red
+                table.setItem(r, 1, item_oos)
+                
+                item_oot = QTableWidgetItem(str(oot))
+                if oot > 0: item_oot.setForeground(QBrush(QColor("#f97316"))) # Orange
+                table.setItem(r, 2, item_oot)
+                
+                item_dev = QTableWidgetItem(str(dev))
+                if dev > 0: item_dev.setForeground(QBrush(QColor("#eab308"))) # Yellow
+                table.setItem(r, 3, item_dev)
 
 
 # ---- Analyst Availability Tab -----------------------------------------
