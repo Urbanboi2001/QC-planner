@@ -11,21 +11,78 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QPushButton,
     QFileDialog, QTableView, QLineEdit, QMessageBox, QDialog,
     QFormLayout, QDialogButtonBox, QTabWidget, QMenu, QHeaderView,
-    QDateEdit, QLabel, QComboBox, QToolButton
+    QDateEdit, QLabel, QComboBox, QToolButton, QCalendarWidget,
+    QWidgetAction, QCheckBox, QScrollArea, QTableWidget, QTableWidgetItem,
+    QAbstractItemView
 )
 from PyQt6.QtCore import (
     Qt, QAbstractTableModel, QModelIndex, QVariant, QSortFilterProxyModel,
-    QDate, QRectF
+    QDate, QRectF, QSize
 )
 from PyQt6.QtGui import (
-    QFont, QTextDocument, QBrush, QColor, QPainter, QAction
+    QFont, QTextDocument, QBrush, QColor, QPainter, QAction, QPageLayout
 )
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
 
 import pandas as pd
+import configparser
 
+# Config Constants
+CONFIG_FILE = "config.ini"
+IS_READ_ONLY = False # Default state
 STATE_FILE = str(Path.home() / "qc_planner_state.pkl")
 SHIFT_STATE_FILE = str(Path.home() / "qc_planner_shift.pkl")
+
+def load_config():
+    global STATE_FILE, SHIFT_STATE_FILE, IS_READ_ONLY
+    
+    config = configparser.ConfigParser()
+    # Try multiple locations: CWD, Script Dir
+    candidates = [
+        CONFIG_FILE,
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), CONFIG_FILE)
+    ]
+    
+    loaded = config.read(candidates)
+    
+    # 1. Path Configuration
+    if loaded and "General" in config:
+        save_path = config["General"].get("SavePath", "").strip()
+        if save_path:
+            # If path provided, verify or create? Network paths might need verification.
+            # We assume it exists or allow failure later.
+            try:
+                if not os.path.exists(save_path):
+                     # Try to create if it looks like a local relative path?
+                     # No, for network path reliability, let's just warn or fallback?
+                     # If user explicitly sets it, we use it. But ensure trailing slash handling
+                     pass
+                
+                # Update Globals
+                STATE_FILE = os.path.join(save_path, "qc_planner_state.pkl")
+                SHIFT_STATE_FILE = os.path.join(save_path, "qc_planner_shift.pkl")
+            except Exception as e:
+                print(f"Error resolving SavePath: {e}")
+
+        # 2. Access Control
+        admin_users_str = config["General"].get("AdminUsers", "").lower()
+        admins = [u.strip() for u in admin_users_str.split(",") if u.strip()]
+        
+        current_user = os.getlogin().lower()
+        # If admins list is not empty, check membership. If empty, maybe open to all? 
+        # Plan said: Enforce Read-Only if not in list.
+        if admins:
+            if current_user not in admins:
+                IS_READ_ONLY = True
+            else:
+                IS_READ_ONLY = False
+        else:
+             # Logic: If no admins defined, assume everyone is admin? Or everyone read-only?
+             # Let's assume everyone is Admin (Local Mode default) unless specified.
+             IS_READ_ONLY = False
+
+# Initialize Config immediately
+load_config()
 
 # ---- global shift store (availability) ---------------------------------
 SHIFT_DATA: dict[tuple[str, str], str] = {}
@@ -33,6 +90,8 @@ UNAVAILABLE_CODES = {"OFF", "L", "H", "X"}
 
 
 def save_shift_state():
+    if IS_READ_ONLY:
+        return
     try:
         with open(SHIFT_STATE_FILE, "wb") as f:
             pickle.dump(SHIFT_DATA, f)
@@ -92,6 +151,35 @@ def build_shift_matrix_df() -> pd.DataFrame:
     return pd.DataFrame(data, index=analysts)
 
 
+# ---- Helper: Number Formatting ----------------------------------------
+def format_display_value(val):
+    if pd.isna(val) or val == "":
+        return ""
+    
+    # Check if already a float/int
+    if isinstance(val, (int, float)):
+        try:
+            f = float(val)
+            if f.is_integer():
+                return str(int(f))
+        except:
+            pass
+        return str(val)
+        
+    s_val = str(val).strip()
+    # Check if string looks like "123.0"
+    if s_val.endswith(".0"):
+        # Try converting to float and back to int verify
+        try:
+            f = float(s_val)
+            if f.is_integer():
+                return str(int(f))
+        except:
+            pass
+            
+    return str(val)
+
+
 # ---- generic DF model (allocation / availability / analytics tables) ---
 class SimpleDFModel(QAbstractTableModel):
     def __init__(self, df=pd.DataFrame(), mode="plain", parent=None):
@@ -113,7 +201,7 @@ class SimpleDFModel(QAbstractTableModel):
 
         if role == Qt.ItemDataRole.DisplayRole:
             v = self._df.iat[row, col]
-            return "" if pd.isna(v) else str(v)
+            return format_display_value(v)
 
         # Color shifts in availability view
         if role == Qt.ItemDataRole.BackgroundRole and self.mode == "shifts":
@@ -167,13 +255,37 @@ class SimpleDFModel(QAbstractTableModel):
 # ---- main planning DF model -------------------------------------------
 class DataFrameModel(QAbstractTableModel):
     STATUS_COL_NAME = "Status"
-    SAMPLE_KEY_COL_INDEX = 1  # column B (Sample key)
+    STATUS_COL_NAME = "Status"
+    # SAMPLE_KEY_COL_INDEX removed, now dynamic
 
     def __init__(self, df=pd.DataFrame(), parent=None):
         super().__init__(parent)
         self._df = df.copy()
         self._alloc: dict[tuple[int, int], dict] = {}
+        self.test_columns: set[int] = set()
         self._ensure_status_column()
+        self.detect_test_columns()
+
+    def detect_test_columns(self):
+        """
+        Identifies columns that represent Tests.
+        Stores indices in self.test_columns.
+        """
+        self.test_columns.clear()
+        if self._df is None or self._df.empty:
+            return
+
+        for col in range(self.columnCount()):
+            header = str(self.headerData(
+                col, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole
+            ) or "")
+            name = header.strip().lower()
+            name_compact = name.replace(" ", "")
+            if (
+                name in {"tests", "test", "test name", "test_name"} or
+                name_compact.startswith("test")
+            ):
+                self.test_columns.add(col)
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self._df)
@@ -199,7 +311,23 @@ class DataFrameModel(QAbstractTableModel):
 
         if role == Qt.ItemDataRole.DisplayRole:
             value = self._df.iat[row, col]
-            return "" if pd.isna(value) else str(value)
+            if pd.isna(value):
+                return ""
+            
+            # Date formatting (DD-MM-YY)
+            # Check column name
+            try:
+                col_name = str(self._df.columns[col]).strip().lower()
+                date_cols = ["tentative receive", "received on", "released on", "completed on", "date"]
+                if any(dc in col_name for dc in date_cols) and "batch" not in col_name:
+                    # Try parsing
+                    dt = pd.to_datetime(value, errors="coerce")
+                    if not pd.isna(dt):
+                        return dt.strftime("%d-%m-%y")
+            except Exception:
+                pass
+
+            return format_display_value(value)
 
         # Row-level background colour
         if role == Qt.ItemDataRole.BackgroundRole:
@@ -214,6 +342,10 @@ class DataFrameModel(QAbstractTableModel):
             info = self._alloc.get(key)
 
             if info:
+                # Flagged (OOS/OOT/DEV) check
+                if info.get("flag"):
+                    return QBrush(QColor("#FF0000")) # RED for flagged
+                
                 st = info.get("status", "").lower()
                 if st == "allocated":
                     return QBrush(QColor("#00B0F0"))
@@ -260,6 +392,14 @@ class DataFrameModel(QAbstractTableModel):
             return Qt.ItemFlag.NoItemFlags
         return Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled
 
+    def setData(self, index, value, role=Qt.ItemDataRole.EditRole):
+        if not index.isValid() or role != Qt.ItemDataRole.EditRole:
+            return False
+        
+        self._df.iat[index.row(), index.column()] = value
+        self.dataChanged.emit(index, index, [Qt.ItemDataRole.DisplayRole])
+        return True
+
     # ---- status column helpers ----
     def _ensure_status_column(self):
         if self._df is None or self._df.empty:
@@ -288,69 +428,164 @@ class DataFrameModel(QAbstractTableModel):
         else:
             self._df.insert(batch_idx + 1, self.STATUS_COL_NAME, "Pending")
 
+    @staticmethod
+    def find_sample_key_column(df: pd.DataFrame) -> str | None:
+        """
+        Static helper to find the Sample Key column name.
+        Priority: "sample key", "key", "sample no", "ar no", "batch no", "batch"
+        """
+        if df is None or df.empty:
+            return None
+            
+        cols_lc = {str(c).strip().lower(): c for c in df.columns}
+        
+        # Priority map
+        candidates = ["sample key", "sample_key", "sample no", "sample_no", "ar no", "ar_no", "batch no", "batch_no", "batch"]
+        
+        for cand in candidates:
+            if cand in cols_lc:
+                return cols_lc[cand]
+        
+        # Fallback: if we have columns, maybe 2nd column? But risky for static.
+        # Prefer strictly returning None if no match, let caller decide fallback.
+        return None
+
+    def get_sample_key_index(self) -> int:
+        """
+        Dynamically find the index of the Sample Key column.
+        """
+        if self._df is None or self._df.empty:
+            return 1
+
+        col_name = DataFrameModel.find_sample_key_column(self._df)
+        if col_name:
+            return self._df.columns.get_loc(col_name)
+        
+        # Fallback to 1 if valid
+        if len(self._df.columns) > 1:
+            return 1
+        return 0
+
     def _get_group_key_for_row(self, row: int) -> str | None:
         if self._df is None or self._df.empty:
             return None
-        if self.SAMPLE_KEY_COL_INDEX >= len(self._df.columns):
+            
+        key_idx = self.get_sample_key_index()
+        if key_idx >= len(self._df.columns):
             return None
-        val = self._df.iat[row, self.SAMPLE_KEY_COL_INDEX]
+            
+        val = self._df.iat[row, key_idx]
         if pd.isna(val):
             return None
         key = str(val).strip()
         return key or None
 
     def _row_test_state(self, row: int) -> str:
-        statuses = [info.get("status")
-                    for (r, _), info in self._alloc.items()
-                    if r == row]
-        if not statuses:
+        # New Strict Logic:
+        # Check ALL columns identified as tests.
+        # If any non-blank test cell is NOT allocated/completed -> Row is "Under analysis" (or Pending).
+        # Only if ALL non-blank test cells are "completed" -> Row is "row_completed".
+        
+        if not self.test_columns:
+            # Fallback for when no columns detected (shouldn't happen if setup correct)
+            # Use old logic? Or just return no_alloc?
+            # Let's try to detect if empty.
             return "no_alloc"
-        if all(s == "completed" for s in statuses):
-            return "row_completed"
-        return "row_under"
 
-    def _update_group_status(self, group_key: str | None):
+        any_test_found = False
+        all_completed = True
+        has_allocation = False
+        
+        for col in self.test_columns:
+            # Check cell value
+            if row < 0 or row >= len(self._df):
+                continue
+                
+            val = self._df.iat[row, col]
+            # treat empty strings/NaN as "no test here"
+            if pd.isna(val) or str(val).strip() == "":
+                continue
+            
+            any_test_found = True
+            
+            # Check status in _alloc
+            # Check status in _alloc
+            info = self._alloc.get((row, col))
+            if not info:
+                # Exists but unallocated -> NOT complete
+                all_completed = False
+            else:
+                has_allocation = True
+                if info.get("status") != "completed":
+                    all_completed = False
+
+        if not any_test_found:
+            return "no_alloc"
+            
+        if all_completed:
+            return "row_completed"
+            
+        if has_allocation:
+            return "row_under"
+            
+        return "no_alloc"
+
+    def _update_row_status(self, row: int):
         if self._df is None or self._df.empty:
             return
         name = self.STATUS_COL_NAME
         if name not in self._df.columns:
             return
-        if not group_key:
-            return
 
-        rows = [r for r in range(len(self._df))
-                if self._get_group_key_for_row(r) == group_key]
-        if not rows:
-            return
-
-        row_states = [self._row_test_state(r) for r in rows]
-
-        if all(s == "no_alloc" for s in row_states):
-            group_status = "Pending"
-        elif all(s == "row_completed" for s in row_states):
-            group_status = "Completed"
+        # Calculate status just for this row
+        row_state = self._row_test_state(row)
+        if row_state == "no_alloc":
+            new_status = "Pending"
+        elif row_state == "row_completed":
+            new_status = "Completed"
         else:
-            group_status = "Under analysis"
+            new_status = "Under analysis"
 
-        col_idx = self._df.columns.get_loc(name)
-        for r in rows:
-            self._df.at[r, name] = group_status
-            idx = self.index(r, col_idx)
-            self.dataChanged.emit(idx, idx, [Qt.ItemDataRole.DisplayRole])
+        self._df.at[row, name] = new_status
 
-    def _update_row_status(self, row: int):
-        key = self._get_group_key_for_row(row)
-        self._update_group_status(key)
+        # Auto-fill "Released on" if status is Completed
+        if new_status == "Completed":
+            # Find Released on column
+            cols_lc = {str(c).strip().lower(): c for c in self._df.columns}
+            candidates = ["released on", "released date", "date of release"]
+            rel_col = None
+            for c in candidates:
+                if c in cols_lc:
+                    rel_col = cols_lc[c]
+                    break
+            
+            if rel_col:
+                # Check if empty
+                col_idx = self._df.columns.get_loc(rel_col)
+                curr_val = self._df.iat[row, col_idx]
+                if pd.isna(curr_val) or str(curr_val).strip() == "":
+                    today_str = QDate.currentDate().toString("dd-MMM-yy")
+                    self._df.iat[row, col_idx] = today_str
+                    # Update view for that cell too
+                    idx = self.index(row, col_idx)
+                    self.dataChanged.emit(idx, idx, [Qt.ItemDataRole.DisplayRole])
+
+        # Emit change for the whole row so background colour updates
+        # (Assuming columns 0 to end)
+        col_count = self.columnCount()
+        tl = self.index(row, 0)
+        br = self.index(row, col_count - 1)
+        self.dataChanged.emit(tl, br, [
+            Qt.ItemDataRole.DisplayRole,
+            Qt.ItemDataRole.BackgroundRole
+        ])
 
     def recompute_all_statuses(self):
         if self._df is None or self._df.empty:
             return
-        seen_keys = set()
+        # Recompute for every row individually
         for row in range(len(self._df)):
-            key = self._get_group_key_for_row(row)
-            if key and key not in seen_keys:
-                seen_keys.add(key)
-                self._update_group_status(key)
+            self._update_row_status(row)
 
     # ---- basic df ops ----
     def setDataFrame(self, df: pd.DataFrame):
@@ -358,7 +593,44 @@ class DataFrameModel(QAbstractTableModel):
         self._df = df.copy()
         self._alloc.clear()
         self._ensure_status_column()
+        self._ensure_release_column() # Ensure "Released on" exists
+        self.detect_test_columns()
         self.endResetModel()
+
+    def _ensure_release_column(self):
+        # Check for Released on / Completed on
+        cols_lc = {str(c).strip().lower(): c for c in self._df.columns}
+        candidates = ["released on", "completed on", "date of release"]
+        found = False
+        for c in candidates:
+            if c in cols_lc:
+                found = True
+                break
+        
+        if not found:
+            # Add "Released on" at specific pos
+            # Priority: "Actual received on" -> "Received on" -> "Tentative receive date"
+            target_col = None
+            
+            # Helper to find idx
+            def get_idx(name_part):
+                for k, v in cols_lc.items():
+                    if name_part in k:
+                        return self._df.columns.get_loc(v)
+                return None
+
+            # Try to find reference column
+            for ref in ["actual received on", "received on", "tentative receive"]:
+                idx = get_idx(ref)
+                if idx is not None:
+                    target_col = idx
+                    break
+            
+
+            if target_col is not None:
+                self._df.insert(target_col + 1, "Released on", "")
+            else:
+                self._df["Released on"] = ""
 
     def allocate_cells(self, cells, analyst, date_str):
         for (row, col) in cells:
@@ -399,6 +671,91 @@ class DataFrameModel(QAbstractTableModel):
         for r in set(rows):
             self._update_row_status(r)
 
+    def flag_cells(self, cells, flag_type):
+        """
+        Flag cells as OOS/OOT/DEV.
+        This forces the text color to red.
+        Initialize stage counters if not present.
+        """
+        for (row, col) in cells:
+            info = self._alloc.get((row, col), {})
+            if not info:
+                # If not even allocated, allocate as placeholder or just store flag?
+                # User workflow usually implies flagging an active test.
+                # We'll create an entry if missing with basic "allocated" status
+                info = {
+                    "status": "allocated",
+                    "analyst": "",
+                    "date": ""
+                }
+            
+            info["flag"] = flag_type
+            info.setdefault("hypo_count", 0)
+            info.setdefault("retest_count", 0)
+            # Force color update
+            self._alloc[(row, col)] = info
+
+        if not cells:
+            return
+
+        rows = [r for r, _ in cells]
+        cols = [c for _, c in cells]
+        top_left = self.index(min(rows), min(cols))
+        bottom_right = self.index(max(rows), max(cols))
+        self.dataChanged.emit(top_left, bottom_right, [
+            Qt.ItemDataRole.ForegroundRole,
+            Qt.ItemDataRole.ToolTipRole
+        ])
+
+    def allocate_next_stage(self, cells, stage_type, analyst, date_str):
+        """
+        stage_type: "hypo" or "retest"
+        Increments counter and updates label.
+        """
+        for (row, col) in cells:
+            info = self._alloc.get((row, col))
+            if not info:
+                continue # Should be flagged first
+            
+            if stage_type == "hypo":
+                info["hypo_count"] = info.get("hypo_count", 0) + 1
+                count = info["hypo_count"]
+                label = f"Hypo-{count}"
+            else:
+                info["retest_count"] = info.get("retest_count", 0) + 1
+                count = info["retest_count"]
+                label = f"Retest-{count}"
+            
+            # Save history
+            history_item = {
+                "analyst": info.get("analyst"),
+                "date": info.get("date"),
+                "status": "allocated", # Was allocated at that time
+                "stage_label": info.get("stage_label", ""),
+                "flag": info.get("flag")
+            }
+            info.setdefault("history", []).append(history_item)
+
+            info["stage_label"] = label
+            info["analyst"] = analyst
+            info["date"] = date_str
+            info["status"] = "allocated" # Reset to allocated if it was somehow completed
+            
+            self._alloc[(row, col)] = info
+
+        if not cells:
+            return
+
+        rows = [r for r, _ in cells]
+        cols = [c for _, c in cells]
+        top_left = self.index(min(rows), min(cols))
+        bottom_right = self.index(max(rows), max(cols))
+        self.dataChanged.emit(top_left, bottom_right, [
+            Qt.ItemDataRole.ToolTipRole
+        ])
+        for r in set(rows):
+            self._update_row_status(r)
+
     def cells_status(self, cells):
         statuses = set()
         for (row, col) in cells:
@@ -411,7 +768,109 @@ class DataFrameModel(QAbstractTableModel):
             return statuses.pop()
         return "mixed"
 
-    # ---- append/update with Sample key ----
+    def calculate_append_changes(self, new_df: pd.DataFrame, update_columns: list[str]) -> dict:
+        """
+        Calculates diff between existing data and new_df.
+        Returns:
+            {
+                "new_rows": [row_dict, ...],
+                "updates": [ {"key": k, "col": c, "old": v1, "new": v2, "row_idx": r}, ... ]
+            }
+        """
+        if self._df.empty:
+            # All new
+            return {
+                "new_rows": new_df.to_dict('records'),
+                "updates": []
+            }
+
+        key_idx = self.get_sample_key_index()
+        key_col_name = self._df.columns[key_idx]
+        
+        # Build map of existing keys -> row_index
+        existing_keys = {}
+        for idx, val in self._df[key_col_name].items():
+            if pd.isna(val): continue
+            k = str(val).strip()
+            if k: existing_keys[k] = idx
+            
+        new_rows = []
+        updates = []
+        
+        for _, row in new_df.iterrows():
+             # Find key in new row (using key_col_name if present)
+             if key_col_name not in row:
+                 continue # Should stick to aligned DF logic
+                 
+             val = row[key_col_name]
+             k = "" if pd.isna(val) else str(val).strip()
+             
+             if k and k in existing_keys:
+                 # Check for updates
+                 row_idx = existing_keys[k]
+                 for col in update_columns:
+                     if col == key_col_name: continue
+                     if col not in row: continue
+                     
+                     new_val = row[col]
+                     if pd.isna(new_val) or str(new_val).strip() == "":
+                         continue # Ignore empty updates
+                         
+                     # Check old value
+                     old_val = self._df.at[row_idx, col]
+                     
+                     # Normalize for comparison
+                     s_new = str(new_val).strip()
+                     s_old = "" if pd.isna(old_val) else str(old_val).strip()
+                     
+                     if s_new != s_old:
+                         updates.append({
+                             "key": k,
+                             "col": col,
+                             "old": s_old,
+                             "new": s_new,
+                             "row_idx": row_idx,
+                             "new_raw": new_val
+                         })
+             else:
+                 new_rows.append(row)
+                 
+        return {"new_rows": new_rows, "updates": updates}
+
+    def apply_specific_changes(self, new_rows_dicts, updates_list):
+        # 1. Apply Updates
+        updated_count = 0
+        if updates_list:
+            for up in updates_list:
+                r = up["row_idx"]
+                c_name = up["col"]
+                val = up["new_raw"]
+                if c_name in self._df.columns:
+                     self._df.at[r, c_name] = val
+            updated_count = len(updates_list)
+
+        # 2. Append New Rows
+        added_count = 0
+        if new_rows_dicts:
+            new_df = pd.DataFrame(new_rows_dicts)
+            # Alignment might be needed if columns differ
+            # Assume aligned or rely on concat
+            self.beginResetModel()
+            self._df = pd.concat([self._df, new_df], ignore_index=True)
+            self._ensure_status_column()
+            self.detect_test_columns()
+            self.endResetModel()
+            added_count = len(new_df)
+        else:
+            # Just refresh if only updates happen
+            # Could try to be granular but reset is safer for consistency
+            self.beginResetModel()
+            self.endResetModel()
+            
+        self.recompute_all_statuses()
+        return {"new": added_count, "updated": updated_count}
+
+    # ---- append/update with Sample key (LEGACY / DIRECT) ----
     def append_or_update_with_sample_key(self, new_df: pd.DataFrame,
                                          update_columns: list[str] | None = None):
         if self._df.empty:
@@ -419,17 +878,28 @@ class DataFrameModel(QAbstractTableModel):
             self._ensure_status_column()
             return {"new": len(new_df), "updated": 0}
 
-        existing = self._df.copy()
-        if self.SAMPLE_KEY_COL_INDEX >= len(existing.columns) or \
-                self.SAMPLE_KEY_COL_INDEX >= len(new_df.columns):
-            combined = pd.concat([existing, new_df], ignore_index=True)
-            self.beginResetModel()
-            self._df = combined
-            self._ensure_status_column()
-            self.endResetModel()
-            return {"new": len(new_df), "updated": 0}
+        # Determine key index dynamically for strict matching
+        key_idx_existing = self.get_sample_key_index()
+        
+        # Also need to find key in new_df (might be same name)
+        # We assume columns match generally, so use same col name
+        key_col_name = self._df.columns[key_idx_existing]
+        
+        if key_col_name not in new_df.columns:
+            # Try to resolve mismatching key names? 
+            # For now, strict: If primary key column is missing in append, we can't match.
+            # But usually append logic aligns columns first.
+            if key_col_name not in new_df.columns:
+                # Should have been handled by caller or aligned
+                combined = pd.concat([self._df, new_df], ignore_index=True)
+                self.beginResetModel()
+                self._df = combined
+                self._ensure_status_column()
+                self.endResetModel()
+                return {"new": len(new_df), "updated": 0}
 
-        key_col_name = existing.columns[self.SAMPLE_KEY_COL_INDEX]
+        existing = self._df.copy()
+
 
         existing_keys: dict[str, int] = {}
         for idx, val in existing[key_col_name].items():
@@ -444,13 +914,16 @@ class DataFrameModel(QAbstractTableModel):
         update_columns = update_columns or []
 
         for _, row in new_df.iterrows():
-            key_val = row.iloc[self.SAMPLE_KEY_COL_INDEX]
+            key_val = row[key_col_name] # Use valid col name
             key_str = "" if pd.isna(key_val) else str(key_val).strip()
 
             if key_str and key_str in existing_keys:
                 idx = existing_keys[key_str]
                 for col_name in update_columns:
                     if col_name in existing.columns and col_name in new_df.columns:
+                        # Skip key column (don't update key with itself/empty)
+                        if col_name == key_col_name:
+                             continue
                         new_val = row[col_name]
                         if pd.notna(new_val):
                             existing.at[idx, col_name] = new_val
@@ -467,6 +940,9 @@ class DataFrameModel(QAbstractTableModel):
         self.beginResetModel()
         self._df = combined
         self._ensure_status_column()
+        # Columns might have changed or shifted (unlikely, but safe)
+        # Columns might have changed or shifted (unlikely, but safe)
+        self.detect_test_columns()     
         self.endResetModel()
         self.recompute_all_statuses()
         return {"new": len(rows_to_add), "updated": updated_count}
@@ -549,50 +1025,59 @@ class FilterDropdown(QWidget):
         lay.addLayout(lay_h)
 
         self._values = []
-        self._actions: list[QAction] = []
+        self._checkboxes: list[QCheckBox] = []
         self.on_change = None  # callback: fn(set_of_selected_values)
 
     def set_values(self, values: list[str]):
         self.menu.clear()
-        self._actions = []
+        self._checkboxes = []
         vals = sorted({"" if v is None else str(v).strip() for v in values})
         self._values = vals
 
-        act_all = QAction("All", self.menu)
-        act_all.setCheckable(True)
-        act_all.setChecked(True)
-        act_all.triggered.connect(self._on_all_toggled)
-        self.menu.addAction(act_all)
+        # "All" action
+        self.all_cb = QCheckBox("All")
+        self.all_cb.setChecked(True)
+        all_act = QWidgetAction(self.menu)
+        all_act.setDefaultWidget(self.all_cb)
+        self.menu.addAction(all_act)
         self.menu.addSeparator()
 
+        # Item actions
         for v in vals:
             label = v if v != "" else "(blank)"
-            act = QAction(label, self.menu)
-            act.setCheckable(True)
-            act.setChecked(True)
-            act.triggered.connect(self._on_item_toggled)
-            act.setData(v)
+            cb = QCheckBox(label)
+            cb.setChecked(True)
+            cb.setProperty("value", v) # store value
+            
+            act = QWidgetAction(self.menu)
+            act.setDefaultWidget(cb)
+            
             self.menu.addAction(act)
-            self._actions.append(act)
+            self._checkboxes.append(cb)
+            
+            # Connect individual toggles
+            cb.clicked.connect(self._on_item_toggled)
 
-    def _on_all_toggled(self, checked):
-        for act in self._actions:
-            act.blockSignals(True)
-            act.setChecked(checked)
-            act.blockSignals(False)
+        # Connect "All" toggle
+        self.all_cb.clicked.connect(self._on_all_toggled)
+
+    def _on_all_toggled(self):
+        checked = self.all_cb.isChecked()
+        for cb in self._checkboxes:
+            cb.blockSignals(True)
+            cb.setChecked(checked)
+            cb.blockSignals(False)
         self._emit_change()
 
     def _on_item_toggled(self):
-        all_checked = all(a.isChecked() for a in self._actions) if self._actions else True
-        first = self.menu.actions()[0] if self.menu.actions() else None
-        if isinstance(first, QAction):
-            first.blockSignals(True)
-            first.setChecked(all_checked)
-            first.blockSignals(False)
+        all_checked = all(cb.isChecked() for cb in self._checkboxes) if self._checkboxes else True
+        self.all_cb.blockSignals(True)
+        self.all_cb.setChecked(all_checked)
+        self.all_cb.blockSignals(False)
         self._emit_change()
 
     def _emit_change(self):
-        selected = {a.data() for a in self._actions if a.isChecked()}
+        selected = {cb.property("value") for cb in self._checkboxes if cb.isChecked()}
         if self.on_change:
             self.on_change(selected)
 
@@ -611,6 +1096,41 @@ class AllocationDialog(QDialog):
         self.date_edit.setCalendarPopup(True)
         self.date_edit.setDisplayFormat("dd-MMM-yy")
         self.date_edit.setDate(QDate.currentDate())
+        
+        # Explicitly style the calendar popup to fix visibility issues
+        # matching the Allocation Matrix tab style (and global theme)
+        calendar = QCalendarWidget()
+        calendar.setStyleSheet("""
+            QCalendarWidget {
+                background-color: white; 
+                color: #2d3436;
+            }
+            QCalendarWidget QWidget#qt_calendar_navigationbar {
+                background-color: #f8f9fa;
+                border-bottom: 1px solid #dfe6e9;
+            }
+            QCalendarWidget QAbstractItemView {
+                background-color: white;
+                color: #2d3436;
+                selection-background-color: #6c5ce7;
+                selection-color: white;
+            }
+            QCalendarWidget QToolButton {
+                color: #2d3436;
+                background-color: transparent;
+                border: none;
+                margin: 2px;
+            }
+            QCalendarWidget QToolButton:hover {
+                background-color: #dfe6e9;
+                border-radius: 4px;
+            }
+            QCalendarWidget QSpinBox {
+                background-color: white;
+                color: #2d3436;
+            }
+        """)
+        self.date_edit.setCalendarWidget(calendar)
 
         layout.addRow("Planned date:", self.date_edit)
         layout.addRow("Analyst:", self.analyst_combo)
@@ -656,6 +1176,104 @@ class AllocationDialog(QDialog):
         return analyst, date_str
 
 
+# ---- Change Review Dialog ---------------------------------------------
+class ChangeReviewDialog(QDialog):
+    def __init__(self, changes: list[dict], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Review Updates")
+        self.resize(700, 500)
+        self.changes = changes
+        self.approved_changes = []
+
+        lay = QVBoxLayout(self)
+        
+        lbl = QLabel(f"The imported file contains updates for {len(changes)} existing fields.\n"
+                     "Please review and select the changes you want to apply.")
+        lay.addWidget(lbl)
+
+        # Table
+        self.table = QTableWidget()
+        self.table.setColumnCount(5)
+        self.table.setHorizontalHeaderLabels(["Sample Key", "Field", "Current Value", "New Value", "Approve"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        lay.addWidget(self.table)
+        
+        # Populate
+        self.table.setRowCount(len(changes))
+        self.checkboxes = []
+        
+        for i, change in enumerate(changes):
+            # key, col, old, new
+            key_item = QTableWidgetItem(str(change["key"]))
+            key_item.setFlags(key_item.flags() ^ Qt.ItemFlag.ItemIsEditable)
+            
+            col_item = QTableWidgetItem(str(change["col"]))
+            col_item.setFlags(col_item.flags() ^ Qt.ItemFlag.ItemIsEditable)
+            
+            old_item = QTableWidgetItem(str(change["old"]))
+            old_item.setFlags(old_item.flags() ^ Qt.ItemFlag.ItemIsEditable)
+            old_item.setForeground(QBrush(QColor("red")))
+            
+            new_item = QTableWidgetItem(str(change["new"]))
+            new_item.setFlags(new_item.flags() ^ Qt.ItemFlag.ItemIsEditable)
+            new_item.setForeground(QBrush(QColor("green")))
+            
+            # Checkbox
+            chk_widget = QWidget()
+            chk_lay = QHBoxLayout(chk_widget)
+            chk_lay.setContentsMargins(0,0,0,0)
+            chk_box = QCheckBox()
+            chk_box.setChecked(True) # Default approved
+            chk_lay.addWidget(chk_box)
+            chk_lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            
+            self.checkboxes.append(chk_box)
+            
+            self.table.setItem(i, 0, key_item)
+            self.table.setItem(i, 1, col_item)
+            self.table.setItem(i, 2, old_item)
+            self.table.setItem(i, 3, new_item)
+            self.table.setCellWidget(i, 4, chk_widget)
+            
+        self.table.resizeColumnsToContents()
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+
+        # Buttons
+        btns = QHBoxLayout()
+        select_all = QPushButton("Select All")
+        select_none = QPushButton("Select None")
+        
+        select_all.clicked.connect(self.do_select_all)
+        select_none.clicked.connect(self.do_select_none)
+        
+        btns.addWidget(select_all)
+        btns.addWidget(select_none)
+        btns.addStretch()
+        
+        btn_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btn_box.accepted.connect(self.accept)
+        btn_box.rejected.connect(self.reject)
+        btns.addWidget(btn_box)
+        
+        lay.addLayout(btns)
+
+    def do_select_all(self):
+        for cb in self.checkboxes:
+            cb.setChecked(True)
+            
+    def do_select_none(self):
+        for cb in self.checkboxes:
+            cb.setChecked(False)
+
+    def get_approved_changes(self):
+        approved = []
+        for i, cb in enumerate(self.checkboxes):
+            if cb.isChecked():
+                approved.append(self.changes[i])
+        return approved
+
+
 # ---- Planner Tab (main dashboard) -------------------------------------
 class PlannerTab(QWidget):
     def __init__(self, parent=None):
@@ -670,24 +1288,44 @@ class PlannerTab(QWidget):
 
         # Top buttons
         btn_layout = QHBoxLayout()
-        self.import_btn = QPushButton("Import planning sheet")
-        self.append_btn = QPushButton("Append data")
+        self.import_btn = QPushButton("Import / Update Data")
         self.reset_btn = QPushButton("Reset session")
-
-        for btn in (self.import_btn, self.append_btn, self.reset_btn):
+        self.reload_btn = QPushButton("Reload Data")
+        
+        for btn in (self.import_btn, self.reset_btn, self.reload_btn):
             btn.setMinimumHeight(34)
             btn.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
 
         btn_layout.addWidget(self.import_btn)
-        btn_layout.addWidget(self.append_btn)
         btn_layout.addWidget(self.reset_btn)
+        btn_layout.addWidget(self.reload_btn)
         btn_layout.addStretch(1)
         main_layout.addLayout(btn_layout)
 
-        # Filter row
+        # Status Label (User Identity)
+        current_user = os.getlogin().upper()
+        mode_str = "READ-ONLY (Viewer)" if IS_READ_ONLY else "ADMIN (Editor)"
+        color_str = "red" if IS_READ_ONLY else "green"
+        
+        self.status_lbl = QLabel(f"User: {current_user}  |  Mode: {mode_str}")
+        self.status_lbl.setStyleSheet(f"font-weight: bold; color: {color_str}; padding: 4px;")
+        self.status_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        
+        # Add to button layout instead of new row to save space?
+        # Let's add it to the btn_layout (which has a stretch)
+        btn_layout.addWidget(self.status_lbl)
+
+        # Read-Only UI Adjustments: Disable buttons
+        if IS_READ_ONLY:
+             self.import_btn.setEnabled(False)
+             self.reset_btn.setEnabled(False)
+             self.import_btn.setToolTip("Disabled in Read-Only Mode")
+             self.reset_btn.setToolTip("Disabled in Read-Only Mode") 
+
+        # Filter row (compact)
         self.filter_layout = QHBoxLayout()
         self.filter_layout.setContentsMargins(0, 0, 0, 0)
-        self.filter_layout.setSpacing(8)
+        self.filter_layout.setSpacing(4)
         main_layout.addLayout(self.filter_layout)
 
         # Table
@@ -711,9 +1349,10 @@ class PlannerTab(QWidget):
         self.view.setModel(self.proxy_model)
 
         # Connections
+        # Connections
         self.import_btn.clicked.connect(self.import_file)
-        self.append_btn.clicked.connect(self.append_file)
         self.reset_btn.clicked.connect(self.reset_session)
+        self.reload_btn.clicked.connect(self.reload_data)
 
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self.open_context_menu)
@@ -848,6 +1487,13 @@ class PlannerTab(QWidget):
         return name in filterables
 
     def _detect_tests_columns(self):
+        # Delegate to model
+        if hasattr(self.base_model, "detect_test_columns"):
+            # Ensure model has detected (it should have on load, but safe to call)
+            self.base_model.detect_test_columns() 
+            self.tests_column_indices = self.base_model.test_columns
+            return
+
         self.tests_column_indices.clear()
         for col in range(self.base_model.columnCount()):
             header = str(self.base_model.headerData(
@@ -861,8 +1507,11 @@ class PlannerTab(QWidget):
             ):
                 self.tests_column_indices.add(col)
 
-    # ---- state persistence ----
+    # ---- persistence ----
     def save_state(self):
+        if IS_READ_ONLY:
+            return
+            
         state = {
             "df": self.base_model._df,
             "alloc": self.base_model._alloc,
@@ -888,9 +1537,12 @@ class PlannerTab(QWidget):
             df = self._standardize_column_names(df)
             df = self._reorder_columns(df)
             self.base_model.setDataFrame(df)
+            # setDataFrame calls detect_test_columns internally now, 
+            # but we need to update PlannerTab's indices too.
             self._detect_tests_columns()
             self._build_filter_row()
             self.view.resizeColumnsToContents()
+            self._apply_default_sort()
 
         alloc = state.get("alloc")
         if isinstance(alloc, dict):
@@ -908,8 +1560,66 @@ class PlannerTab(QWidget):
                     Qt.ItemDataRole.DisplayRole
                 ])
 
+    def _apply_default_sort(self):
+        """
+        Sorts the view by Sample Key in Descending order (Latest first).
+        """
+        key_idx = self.base_model.get_sample_key_index()
+        # Ensure we have rows/columns
+        if self.base_model.columnCount() > key_idx:
+            self.view.sortByColumn(key_idx, Qt.SortOrder.DescendingOrder)
+
+    def _validate_unique_keys(self, df: pd.DataFrame, filename: str = "Imported file") -> bool:
+        """
+        Checks if the DataFrame has duplicate Sample Keys.
+        If found, shows a Critical Message and returns False.
+        """
+        # Find key col
+        key_col = DataFrameModel.find_sample_key_column(df)
+        if not key_col:
+            # If we can't even find a key column, we probably shouldn't block, 
+            # let the logic fall back (or strict block? Let's allow for now as "Logic OK" implies existing logic holds)
+            # Actually user said "logic is ok" except duplicates.
+            # If we can't find key, we can't check duplicates.
+            return True
+            
+        # Check duplicates
+        # Drop NAs from key check? Usually yes.
+        keys = df[key_col].dropna().astype(str).str.strip()
+        if keys.duplicated().any():
+            dupes = keys[keys.duplicated()].unique()
+            msg = "\n".join(dupes[:10]) # Show first 10
+            if len(dupes) > 10:
+                msg += f"\n... and {len(dupes) - 10} more."
+            
+            QMessageBox.critical(
+                self,
+                "Duplicate Keys Found",
+                f"The file '{filename}' contains duplicate Sample Keys.\n"
+                "Import is not allowed to prevent data corruption.\n\n"
+                f"Duplicates of column '{key_col}':\n{msg}"
+            )
+            return False
+            
+        return True
+
     # ---- Import / append / reset ----
     def import_file(self):
+        # Intelligent Import:
+        # If no data -> Import directly (Update mode effectively)
+        # If data exists -> ALWAYS Update mode (User validation required for changes)
+        
+        row_count = self.base_model.rowCount()
+        if row_count == 0:
+            # Empty session: direct load but treated as "append" logic for consistency?
+            # Or just use the fast path replace, since no collision is possible.
+            # Using replace path sets up columns better.
+            self._perform_replace_import()
+        else:
+            # Data exists: Perform granular update
+            self._perform_append_import()
+
+    def _perform_replace_import(self):
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Import planning sheet",
@@ -923,6 +1633,11 @@ class PlannerTab(QWidget):
             df = self._format_dates(df)
             df = self._standardize_column_names(df)
             df = self._reorder_columns(df)
+            
+            # Validation
+            if not self._validate_unique_keys(df, "Import File"):
+                return
+                
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to read Excel file:\n{e}")
             return
@@ -931,16 +1646,13 @@ class PlannerTab(QWidget):
         self._detect_tests_columns()
         self._build_filter_row()
         self.view.resizeColumnsToContents()
+        self._apply_default_sort()
         self.save_state()
 
-    def append_file(self):
-        if self.base_model.columnCount() == 0:
-            QMessageBox.warning(self, "No data", "Please import a planning sheet first.")
-            return
-
+    def _perform_append_import(self):
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Append planning data",
+            "Update / Append planning data",
             "",
             "Excel Files (*.xlsx *.xls)"
         )
@@ -950,65 +1662,114 @@ class PlannerTab(QWidget):
             raw_new_df = pd.read_excel(path)
             raw_new_df = self._format_dates(raw_new_df)
             raw_new_df = self._standardize_column_names(raw_new_df)
+            
+            # Validation
+            if not self._validate_unique_keys(raw_new_df, "Append File"):
+                return
+
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to read Excel file:\n{e}")
             return
 
         existing_df = self.base_model._df
-        existing_cols_no_status = [c for c in existing_df.columns
-                                   if c != DataFrameModel.STATUS_COL_NAME]
+        existing_cols_check = [c for c in existing_df.columns
+                               if c != DataFrameModel.STATUS_COL_NAME and c != "Released on"]
         new_cols = list(raw_new_df.columns)
 
-        missing = [c for c in existing_cols_no_status if c not in new_cols]
+        missing = [c for c in existing_cols_check if c not in new_cols]
         if missing:
-            QMessageBox.warning(
+             # RELAXED LOGIC: Warn but allow proceed
+            reply = QMessageBox.question(
                 self,
                 "Column mismatch",
                 "The append file is missing these columns:\n\n"
                 + "\n".join(str(m) for m in missing)
+                + "\n\nThese columns will be filled with empty values. Continue?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
             )
-            return
+            if reply != QMessageBox.StandardButton.Yes:
+                return
 
+        # Prepare aligned DF
         aligned_new_df = pd.DataFrame()
         for col in existing_df.columns:
             if col == DataFrameModel.STATUS_COL_NAME:
                 aligned_new_df[col] = "Pending"
+            elif col == "Released on":
+                 if "Released on" in raw_new_df.columns:
+                    aligned_new_df[col] = raw_new_df[col]
+                 else:
+                    aligned_new_df[col] = "" 
             elif col in raw_new_df.columns:
                 aligned_new_df[col] = raw_new_df[col]
             else:
                 aligned_new_df[col] = pd.NA
 
-        recv_col = self._find_column(existing_df, [
-            "received on", "received_on"
-        ])
-        batch_col = self._find_column(existing_df, [
-            "batch no", "batch number", "sfg batch no", "batch", "batch_no"
-        ])
-
+        # Define updateable columns
         update_cols = []
-        if recv_col:
-            update_cols.append(recv_col)
-        if batch_col:
-            update_cols.append(batch_col)
+        key_col_idx = self.base_model.get_sample_key_index()
+        existing_cols = list(existing_df.columns)
+        
+        for col in raw_new_df.columns:
+            if col == DataFrameModel.STATUS_COL_NAME: continue
+            if col in existing_cols:
+                if existing_cols.index(col) == key_col_idx:
+                    continue
+                update_cols.append(col)
+        
+        if "Released on" in raw_new_df.columns and "Released on" not in update_cols:
+             update_cols.append("Released on")
 
-        stats = self.base_model.append_or_update_with_sample_key(
-            aligned_new_df,
-            update_columns=update_cols
-        )
-        self._detect_tests_columns()
-        self._build_filter_row()
-        self.view.resizeColumnsToContents()
-        self.save_state()
+        try:
+            # 1. Calculate Changes
+            change_report = self.base_model.calculate_append_changes(
+                aligned_new_df,
+                update_columns=update_cols
+            )
+            
+            new_rows = change_report["new_rows"]
+            updates = change_report["updates"]
+            
+            # 2. Review Updates if any
+            final_updates = []
+            if updates:
+                dlg = ChangeReviewDialog(updates, self)
+                if dlg.exec() == QDialog.DialogCode.Accepted:
+                    final_updates = dlg.get_approved_changes()
+                else:
+                    # Cancel entire operation? usually yes.
+                    # Or proceed with just new rows? Logic suggests import session aborted.
+                    return 
+            
+            # 3. Apply
+            if not new_rows and not final_updates:
+                QMessageBox.information(self, "No Changes", "No new rows or updates found.")
+                return
 
-        new_count = stats.get("new", 0)
-        updated_count = stats.get("updated", 0)
-        QMessageBox.information(
-            self,
-            "Append complete",
-            f"New samples added: {new_count}\nExisting samples updated (by Sample Key): {updated_count}"
-        )
+            stats = self.base_model.apply_specific_changes(new_rows, final_updates)
+            
+            self._detect_tests_columns()
+            self._build_filter_row()
+            self.view.resizeColumnsToContents()
+            self._apply_default_sort()
+            self.save_state()
+
+            new_count = stats.get("new", 0)
+            updated_count = stats.get("updated", 0)
+            QMessageBox.information(
+                self,
+                "Import Complete",
+                f"New samples added: {new_count}\nExisting samples updated: {updated_count}"
+            )
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            QMessageBox.critical(self, "Import Crash", f"Critical error during import:\n{e}")
 
     def reset_session(self):
+        if IS_READ_ONLY: return
+        
         reply = QMessageBox.warning(
             self,
             "Reset session",
@@ -1017,18 +1778,25 @@ class PlannerTab(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
         )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
+        if reply == QMessageBox.StandardButton.Yes:
+            self.base_model.setDataFrame(pd.DataFrame())
+            self.base_model._alloc.clear()
+            self._build_filter_row()
+            self.view.resizeColumnsToContents()
+            self.save_state() # Save empty state
+            try:
+                if os.path.exists(STATE_FILE):
+                    os.remove(STATE_FILE)
+            except Exception:
+                pass
 
-        self.base_model.setDataFrame(pd.DataFrame())
-        self.base_model._alloc.clear()
-        self._build_filter_row()
-        self.view.resizeColumnsToContents()
-        try:
-            if os.path.exists(STATE_FILE):
-                os.remove(STATE_FILE)
-        except Exception:
-            pass
+    def reload_data(self):
+        """
+        Manually reload data from disk (Sync).
+        """
+        # Allowed for everyone (Sync)
+        self.load_state()
+        QMessageBox.information(self, "Reloaded", "Data reloaded from network storage.")
 
     # ---- Filter row: both type box (line edit) and excel dropdown  -------
     def _build_filter_row(self):
@@ -1059,22 +1827,26 @@ class PlannerTab(QWidget):
             # container: label + text filter + dropdown
             container = QWidget()
             layout_v = QVBoxLayout(container)
-            layout_v.setContentsMargins(2, 0, 2, 0)
-            layout_v.setSpacing(2)
+            layout_v.setContentsMargins(0, 0, 0, 0)
+            layout_v.setSpacing(1)
+
+            font_small = QFont("Segoe UI", 8)
 
             label = QLabel(header_text)
+            label.setFont(font_small)
             label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             layout_v.addWidget(label)
 
             # horizontal row: line edit + dropdown
             row_layout = QHBoxLayout()
             row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(6)
+            row_layout.setSpacing(2)
 
             # text filter (type)
             txt = QLineEdit()
-            txt.setPlaceholderText("Type filter (substring)")
-            txt.setFixedWidth(180)
+            txt.setFont(font_small)
+            txt.setPlaceholderText("Filter...")
+            txt.setFixedWidth(85)
             txt.textChanged.connect(lambda text, c=col: self.proxy_model.setTextFilterForColumn(c, text))
             row_layout.addWidget(txt)
 
@@ -1101,11 +1873,11 @@ class PlannerTab(QWidget):
                 return on_change
 
             fd.on_change = make_on_change(col, vals)
-            fd.setFixedWidth(150)
+            fd.setFixedWidth(35)
             row_layout.addWidget(fd)
             layout_v.addLayout(row_layout)
 
-            container.setFixedWidth(360)
+            container.setFixedWidth(125)
             self.filter_layout.addWidget(container)
             self.filter_widgets.append(container)
 
@@ -1124,9 +1896,47 @@ class PlannerTab(QWidget):
         return sorted(cells)
 
     def open_context_menu(self, position):
+        if IS_READ_ONLY:
+             menu = QMenu(self)
+             act = QAction("Read-Only Mode: Actions Disabled", self)
+             act.setEnabled(False)
+             menu.addAction(act)
+             menu.exec(self.view.viewport().mapToGlobal(position))
+             return
+
         all_cells = self._get_selected_source_cells()
         if not all_cells:
             return
+
+        # 1. Check for single-column text editing
+        col_indices = {c for _, c in all_cells}
+        if len(col_indices) == 1:
+            c = list(col_indices)[0]
+            header = str(self.base_model.headerData(c, Qt.Orientation.Horizontal)).strip().lower()
+            
+            # Map fuzzy lower case to Display Name
+            editable_map = {
+                "tentative receive date": "Tentative Receive date",
+                "received on": "Received on", 
+                "actual received on": "Actual Received on",
+                "batch": "Batch No",
+                "released on": "Released on",
+                 "product name": "Product Name"
+            }
+            
+            matched_label = None
+            for key in editable_map:
+                if key in header:
+                    matched_label = editable_map[key]
+                    break
+            
+            if matched_label:
+                menu = QMenu(self)
+                act_edit = QAction(f"Edit {matched_label}...", self)
+                act_edit.triggered.connect(lambda: self.edit_cell_value(all_cells))
+                menu.addAction(act_edit)
+                menu.exec(self.view.viewport().mapToGlobal(position))
+                return
 
         if not self.tests_column_indices:
             QMessageBox.warning(self, "Tests column not detected",
@@ -1168,9 +1978,67 @@ class PlannerTab(QWidget):
             act_alloc.triggered.connect(lambda: self.allocate_selected(cells))
             menu.addAction(act_alloc)
         elif status == "allocated":
-            act_complete = QAction("Mark completed", self)
-            act_complete.triggered.connect(lambda: self.mark_completed_selected(cells))
-            menu.addAction(act_complete)
+            # Check if flagged
+            is_flagged = False
+            flag_type = ""
+            for (r, c) in cells:
+                info = self.base_model._alloc.get((r, c), {})
+                if info.get("flag"):
+                    is_flagged = True
+                    flag_type = info["flag"]
+                    break
+            
+            if is_flagged:
+                # OOS/OOT mode
+                
+                # Dynamic labels for next stage
+                # We need to peek at one cell to guess the next number (simplification: assume uniform selection)
+                first_r, first_c = cells[0]
+                first_info = self.base_model._alloc.get((first_r, first_c), {})
+                next_hypo = first_info.get("hypo_count", 0) + 1
+                next_retest = first_info.get("retest_count", 0) + 1
+
+                act_hypo = QAction(f"Allocate Hypo-{next_hypo}...", self)
+                act_hypo.triggered.connect(lambda: self.allocate_next_stage_selected("hypo", cells))
+                menu.addAction(act_hypo)
+
+                act_retest = QAction(f"Allocate Retest-{next_retest}...", self)
+                act_retest.triggered.connect(lambda: self.allocate_next_stage_selected("retest", cells))
+                menu.addAction(act_retest)
+
+                menu.addSeparator()
+                act_complete = QAction("Mark completed", self)
+                act_complete.triggered.connect(lambda: self.mark_completed_selected(cells))
+                menu.addAction(act_complete)
+
+            else:
+                # Standard mode
+                # Flagging submenu
+                flag_menu = menu.addMenu("Flag issue >")
+                
+                act_oos = QAction("Flag as OOS", self)
+                act_oos.triggered.connect(lambda: self.flag_selected("OOS", cells))
+                flag_menu.addAction(act_oos)
+
+                act_oot = QAction("Flag as OOT", self)
+                act_oot.triggered.connect(lambda: self.flag_selected("OOT", cells))
+                flag_menu.addAction(act_oot)
+
+                act_dev = QAction("Flag as DEV", self)
+                act_dev.triggered.connect(lambda: self.flag_selected("DEV", cells))
+                flag_menu.addAction(act_dev)
+
+                menu.addSeparator()
+                
+                act_complete = QAction("Mark completed", self)
+                act_complete.triggered.connect(lambda: self.mark_completed_selected(cells))
+                menu.addAction(act_complete)
+
+                # Re-allocation
+                menu.addSeparator()
+                act_realloc = QAction("Change allocation...", self)
+                act_realloc.triggered.connect(lambda: self.allocate_selected(cells))
+                menu.addAction(act_realloc)
         else:
             act_done = QAction("All selected tests are already completed", self)
             act_done.setEnabled(False)
@@ -1200,12 +2068,128 @@ class PlannerTab(QWidget):
         self.base_model.mark_completed(cells)
         self.save_state()
 
+    def flag_selected(self, flag_type, cells):
+        self.base_model.flag_cells(cells, flag_type)
+        self.save_state()
+
+    def edit_cell_value(self, cells):
+        if not cells: return
+        r, c = cells[0] # Use first cell to determine column type
+        index = self.base_model.index(r, c)
+        
+        header = str(self.base_model.headerData(c, Qt.Orientation.Horizontal)).strip().lower()
+        is_date = any(x in header for x in ["date", "received", "released", "completed"]) and "batch" not in header
+        
+        current_val = self.base_model.data(index, Qt.ItemDataRole.DisplayRole)
+        
+        new_value = None
+        ok = False
+
+        if is_date:
+            # Calendar Dialog
+            dlg = QDialog(self)
+            dlg.setWindowTitle("Select Date")
+            layout = QVBoxLayout(dlg)
+            cal = QCalendarWidget()
+            cal.setGridVisible(True)
+            cal.setStyleSheet("""
+                QCalendarWidget {
+                    background-color: white; 
+                    color: #2d3436;
+                }
+                QCalendarWidget QWidget#qt_calendar_navigationbar {
+                    background-color: #f8f9fa;
+                    border-bottom: 1px solid #dfe6e9;
+                }
+                QCalendarWidget QAbstractItemView {
+                    background-color: white;
+                    color: #2d3436;
+                    selection-background-color: #6c5ce7;
+                    selection-color: white;
+                }
+                QCalendarWidget QToolButton {
+                    color: #2d3436;
+                    background-color: transparent;
+                    border: none;
+                    margin: 2px;
+                }
+                QCalendarWidget QToolButton:hover {
+                    background-color: #dfe6e9;
+                    border-radius: 4px;
+                }
+                QCalendarWidget QSpinBox {
+                    background-color: white;
+                    color: #2d3436;
+                }
+            """)
+            
+            # Try setting current date
+            try:
+                curr_dt = pd.to_datetime(current_val, dayfirst=True)
+                if not pd.isna(curr_dt):
+                    cal.setSelectedDate(QDate(curr_dt.year, curr_dt.month, curr_dt.day))
+                else:
+                    cal.setSelectedDate(QDate.currentDate())
+            except:
+                cal.setSelectedDate(QDate.currentDate())
+
+            layout.addWidget(cal)
+            btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            btns.accepted.connect(dlg.accept)
+            btns.rejected.connect(dlg.reject)
+            layout.addWidget(btns)
+            
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                new_value = cal.selectedDate().toString("yyyy-MM-dd HH:mm:ss") # Store as standard format?
+                # User asked to CHANGE FORMAT. But underlying data is usually TS.
+                # data() handles display format. 
+                # Let's save as standard ISO or TS to allow sorting.
+                # Wait, "change it to DD-MM-YY". If I save as string DD-MM-YY, sorting breaks.
+                # Better to save as timestamp, display as DD-MM-YY.
+                # But Excel import might be string.
+                # I will save as datetime object (via pandas) or string.
+                # Let's use string-friendly format for pandas: 'YYYY-MM-DD'.
+                new_value = cal.selectedDate().toString("yyyy-MM-dd")
+                ok = True
+        else:
+            # Text Input
+            from PyQt6.QtWidgets import QInputDialog
+            text, ok = QInputDialog.getText(self, "Edit Value", "Enter new value:", text=current_val)
+            if ok:
+                new_value = text
+        
+        if ok and new_value is not None:
+            # Apply to ALL selected cells
+            for (curr_r, curr_c) in cells:
+                idx = self.base_model.index(curr_r, curr_c)
+                self.base_model.setData(idx, new_value, Qt.ItemDataRole.EditRole)
+
+    def allocate_next_stage_selected(self, stage_type, cells):
+        dlg = AllocationDialog(self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        analyst, date_str = dlg.get_values()
+        if not analyst or not date_str:
+            QMessageBox.warning(self, "Missing data", "Please choose a date and analyst.")
+            return
+        if not is_analyst_available(analyst, date_str):
+            QMessageBox.warning(
+                self,
+                "Analyst not available",
+                f"{analyst} is not available on {date_str} (OFF/L/H/X or no shift)."
+            )
+            return
+
+        self.base_model.allocate_next_stage(cells, stage_type, analyst, date_str)
+        self.save_state()
+
 
 # ---- Allocation Matrix Tab --------------------------------------------
 class AllocationMatrixTab(QWidget):
-    def __init__(self, planner_tab: PlannerTab, parent=None):
+    def __init__(self, planner_tab: PlannerTab, kitting_tab: 'KittingTab' = None, parent=None):
         super().__init__(parent)
         self.planner_tab = planner_tab
+        self.kitting_tab = kitting_tab
         self.model = SimpleDFModel(mode="plain")
 
         main_layout = QVBoxLayout(self)
@@ -1228,7 +2212,8 @@ class AllocationMatrixTab(QWidget):
         self.print_date.setCalendarPopup(True)
         self.print_date.setDisplayFormat("dd-MMM-yy")
         self.print_date.setDate(today)
-        self.print_btn = QPushButton("Print report")
+        self.print_btn = QPushButton("Print Allocation Report")
+        self.print_kitting_btn = QPushButton("Print Kitting Card")
 
         top_layout.addWidget(QLabel("From"))
         top_layout.addWidget(self.start_date)
@@ -1239,6 +2224,7 @@ class AllocationMatrixTab(QWidget):
         top_layout.addWidget(QLabel("Report date"))
         top_layout.addWidget(self.print_date)
         top_layout.addWidget(self.print_btn)
+        top_layout.addWidget(self.print_kitting_btn)
         top_layout.addWidget(self.export_btn)
         main_layout.addLayout(top_layout)
 
@@ -1254,6 +2240,7 @@ class AllocationMatrixTab(QWidget):
         self.refresh_btn.clicked.connect(self.update_matrix)
         self.export_btn.clicked.connect(self.export_excel)
         self.print_btn.clicked.connect(self.print_report)
+        self.print_kitting_btn.clicked.connect(self.print_kitting_card)
 
     def _build_matrix_df(self, start_qdate: QDate, end_qdate: QDate) -> pd.DataFrame:
         alloc = self.planner_tab.base_model._alloc
@@ -1275,34 +2262,42 @@ class AllocationMatrixTab(QWidget):
         by_key: dict[tuple[str, str], list[str]] = {}
 
         for (row, col), info in alloc.items():
-            analyst = info.get("analyst")
-            date_str = info.get("date")
-            if not analyst or not date_str:
-                continue
-            try:
-                dt = pd.to_datetime(date_str, errors="coerce")
-            except Exception:
-                continue
-            if dt is pd.NaT or not (start_dt <= dt <= end_dt):
-                continue
+            # Gather all items to process: current + history
+            items_to_process = [info]
+            if "history" in info:
+                items_to_process.extend(info["history"])
 
-            if row < 0 or row >= len(base_df) or col < 0 or col >= base_df.shape[1]:
-                continue
-            test_val = base_df.iat[row, col]
-            if pd.isna(test_val) or str(test_val).strip() == "":
-                continue
+            for item in items_to_process:
+                analyst = item.get("analyst")
+                date_str = item.get("date")
+                if not analyst or not date_str:
+                    continue
+                try:
+                    dt = pd.to_datetime(date_str, errors="coerce")
+                except Exception:
+                    continue
+                if dt is pd.NaT or not (start_dt <= dt <= end_dt):
+                    continue
 
-            def safe(v):
-                return "" if pd.isna(v) else str(v).strip()
-
-            week_val = base_df[week_col].iat[row] if week_col else ""
-            sample_val = base_df[sample_col].iat[row] if sample_col else ""
-            prod_val = base_df[product_col].iat[row] if product_col else ""
-            batch_val = base_df[batch_col].iat[row] if batch_col else ""
-
-            text = f"{safe(week_val)} - {safe(sample_val)} - {safe(prod_val)} - {safe(batch_val)} - {safe(test_val)}"
-            key = (analyst, dt.strftime("%d-%b-%y"))
-            by_key.setdefault(key, []).append(text)
+                if row < 0 or row >= len(base_df) or col < 0 or col >= base_df.shape[1]:
+                    continue
+                test_val = base_df.iat[row, col]
+                if pd.isna(test_val) or str(test_val).strip() == "":
+                    continue
+    
+                def safe(v):
+                    return "" if pd.isna(v) else str(v).strip()
+    
+                week_val = base_df[week_col].iat[row] if week_col else ""
+                sample_val = base_df[sample_col].iat[row] if sample_col else ""
+                prod_val = base_df[product_col].iat[row] if product_col else ""
+                batch_val = base_df[batch_col].iat[row] if batch_col else ""
+    
+                text = f"{safe(week_val)} - {safe(sample_val)} - {safe(prod_val)} - {safe(batch_val)} - {safe(test_val)}"
+                if item.get("stage_label"):
+                    text += f" ({item['stage_label']})"
+                key = (analyst, dt.strftime("%d-%b-%y"))
+                by_key.setdefault(key, []).append(text)
 
         if not by_key:
             return pd.DataFrame()
@@ -1345,116 +2340,396 @@ class AllocationMatrixTab(QWidget):
             QMessageBox.information(self, "Export complete", f"Saved to:\n{path}")
 
     def print_report(self):
-        alloc = self.planner_tab.base_model._alloc
-        base_df = self.planner_tab.base_model._df
-        if not alloc or base_df is None or base_df.empty:
-            QMessageBox.information(self, "No data", "No allocation data to print.")
-            return
-        date_str = self.print_date.date().toString("dd-MMM-yy")
+        try:
+            alloc = self.planner_tab.base_model._alloc
+            base_df = self.planner_tab.base_model._df
+            if not alloc or base_df is None or base_df.empty:
+                QMessageBox.information(self, "No data", "No allocation data to print.")
+                return
+            
+            # Get selected date string
+            target_date = self.print_date.date().toString("dd-MMM-yy")
 
-        def find_col(candidates):
-            return PlannerTab._find_column(base_df, candidates)
+            # Helper to safely get cell text
+            def safe_txt(r, c):
+                val = base_df.iat[r, c]
+                return "" if pd.isna(val) else str(val).strip()
 
-        week_col = find_col(["week"])
-        sample_col = find_col(["sample type", "sample_type", "sampletype"])
-        product_col = find_col(["product", "product name", "product_name"])
-        batch_col = find_col(["batch no", "batch number", "sfg batch no", "batch", "batch_no", "batch no."])
+            # Find column indices (integers)
+            def find_col_idx(candidates):
+                col_name = PlannerTab._find_column(base_df, candidates)
+                if col_name is not None and col_name in base_df.columns:
+                    return base_df.columns.get_loc(col_name)
+                return None
 
-        by_analyst: dict[str, dict] = {}
+            col_w = find_col_idx(["week"])
+            col_s = find_col_idx(["sample type", "sample_type", "sampletype"])
+            col_p = find_col_idx(["product", "product name", "product_name"])
+            col_b = find_col_idx(["batch no", "batch number", "sfg batch no", "batch", "batch_no", "batch no."])
 
-        for (row, col), info in alloc.items():
-            analyst = info.get("analyst")
-            d = info.get("date")
-            status = info.get("status", "allocated")
-            if d != date_str or not analyst:
-                continue
-            if row < 0 or row >= len(base_df) or col < 0 or col >= base_df.shape[1]:
-                continue
-            test_val = base_df.iat[row, col]
-            if pd.isna(test_val) or str(test_val).strip() == "":
-                continue
+            # Group data by analyst
+            # Structure: analyst -> { "texts": [list of strings], "statuses": set() }
+            by_analyst = {}
 
-            def safe(v):
-                return "" if pd.isna(v) else str(v).strip()
+            # Iterate over all allocations
+            for (row, col), info in alloc.items():
+                items_to_process = [info]
+                if "history" in info:
+                    items_to_process.extend(info.get("history", []))
 
-            week_val = safe(base_df[week_col].iat[row]) if week_col else ""
-            sample_val = safe(base_df[sample_col].iat[row]) if sample_col else ""
-            prod_val = safe(base_df[product_col].iat[row]) if product_col else ""
-            batch_val = safe(base_df[batch_col].iat[row]) if batch_col else ""
-            test_name = safe(test_val)
+                # For this cell, check all its history stages + current stage
+                for item in items_to_process:
+                    analyst = item.get("analyst")
+                    date_str = item.get("date")
+                    status = item.get("status", "allocated")
+                    
+                    # Filter by date and validity
+                    if not analyst or date_str != target_date:
+                        continue
+                        
+                    # Validate row/col bounds
+                    if row < 0 or row >= len(base_df) or col < 0 or col >= base_df.shape[1]:
+                        continue
+                        
+                    # Get test name
+                    test_name = safe_txt(row, col)
+                    if not test_name:
+                        continue
 
-            text = f"{week_val} - {sample_val} - {prod_val} - {batch_val} - {test_name}"
+                    # Build sample description
+                    parts = []
+                    if col_w is not None: parts.append(safe_txt(row, col_w))
+                    if col_s is not None: parts.append(safe_txt(row, col_s))
+                    if col_p is not None: parts.append(safe_txt(row, col_p))
+                    if col_b is not None: parts.append(safe_txt(row, col_b))
+                    parts.append(test_name)
+                    
+                    # Remove empty parts and join
+                    full_text = " - ".join([p for p in parts if p])
+                    
+                    # Append stage label (Hypo/Retest)
+                    if item.get("stage_label"):
+                        full_text += f" ({item['stage_label']})"
 
-            entry = by_analyst.setdefault(analyst, {
-                "texts": [],
-                "statuses": set(),
-            })
-            entry["texts"].append(text)
-            entry["statuses"].add(status)
+                    # Add to group
+                    if analyst not in by_analyst:
+                        by_analyst[analyst] = {"texts": [], "statuses": set()}
+                    
+                    by_analyst[analyst]["texts"].append(full_text)
+                    by_analyst[analyst]["statuses"].add(status)
 
-        if not by_analyst:
-            QMessageBox.information(self, "No data", f"No allocations on {date_str}.")
-            return
+            if not by_analyst:
+                QMessageBox.information(self, "No data", f"No allocations found for date: {target_date}")
+                return
 
-        # HTML with small font + nowrap to keep each sample line
-        html = [
-            "<html><head><style>",
-            "table { border-collapse: collapse; font-size: 8pt; }",
-            "th, td { border: 1px solid #000; padding: 2px 4px; font-size: 8pt; white-space: nowrap; }",
-            "</style></head><body>",
-            f"<h3>Allocation report for {date_str}</h3>",
-            "<table>",
-            "<tr>"
-            "<th>Analyst</th>"
-            "<th>Shift</th>"
-            "<th>Status</th>"
-            "<th>Allocated samples</th>"
-            "<th>Section in charge remark</th>"
-            "<th>Completion status / handover</th>"
-            "</tr>"
-        ]
+            # Build HTML
+            html_parts = [
+                "<html><head><style>",
+                "body { font-family: 'Segoe UI', sans-serif; }",
+                "table { border-collapse: collapse; width: 100%; font-size: 10pt; }",
+                "th { border: 1px solid #000; padding: 4px; background-color: #f0f0f0; text-align: left; }",
+                "td { border: 1px solid #000; padding: 4px; vertical-align: top; }",
+                ".sample-list { font-size: 9pt; }",
+                "</style></head><body>",
+                f"<h2>Allocation Report - {target_date}</h2>",
+                "<table>",
+                "<thead><tr>",
+                "<th width='15%'>Analyst</th>",
+                "<th width='10%'>Shift</th>",
+                "<th width='10%'>Status</th>",
+                "<th width='40%'>Allocated samples</th>",
+                "<th width='15%'>Section In-Charge Remark</th>",
+                "<th width='10%'>Handover</th>",
+                "</tr></thead><tbody>"
+            ]
 
-        for analyst in sorted(by_analyst.keys()):
-            entry = by_analyst[analyst]
-            texts = entry["texts"]
-            status_set = entry["statuses"]
+            sorted_analysts = sorted(by_analyst.keys())
+            for analyst in sorted_analysts:
+                data = by_analyst[analyst]
+                
+                # Determine overall status
+                st_set = data["statuses"]
+                if st_set == {"completed"}:
+                    status_str = "Completed"
+                elif st_set == {"allocated"}:
+                    status_str = "Allocated"
+                else:
+                    status_str = "Under analysis"
+                
+                # Get shift code (default empty)
+                shift_code = SHIFT_DATA.get((analyst, target_date), "")
+                
+                # Format samples list
+                samples_html = "<br/>".join(data["texts"])
+                
+                row_html = (
+                    f"<tr>"
+                    f"<td><b>{analyst}</b></td>"
+                    f"<td>{shift_code}</td>"
+                    f"<td>{status_str}</td>"
+                    f"<td class='sample-list'>{samples_html}</td>"
+                    f"<td>&nbsp;</td>" # Remark
+                    f"<td>&nbsp;</td>" # Handover
+                    f"</tr>"
+                )
+                html_parts.append(row_html)
 
-            if status_set == {"completed"}:
-                overall_status = "Completed"
-            elif status_set == {"allocated"}:
-                overall_status = "Allocated"
-            else:
-                overall_status = "Under analysis"
+            html_parts.append("</tbody></table></body></html>")
+            full_html = "\n".join(html_parts)
 
-            shift_code = SHIFT_DATA.get((analyst, date_str), "")
+            # Print Dialog
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            printer.setPageOrientation(QPageLayout.Orientation.Landscape)
+            
+            dlg = QPrintDialog(printer, self)
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                doc = QTextDocument()
+                doc.setDefaultStyleSheet("body { font-family: Segoe UI; }")
+                doc.setHtml(full_html)
+                doc.print(printer)
 
-            row_style = ""
-            cell_text = "<br/>".join(texts)
+        except Exception as e:
+            QMessageBox.critical(self, "Print Error", f"An error occurred while printing:\n{str(e)}")
+            import traceback
+            traceback.print_exc()
 
-            html.append(
-                f"<tr style='{row_style}'>"
-                f"<td>{analyst}</td>"
-                f"<td>{shift_code}</td>"
-                f"<td>{overall_status}</td>"
-                f"<td>{cell_text}</td>"
-                f"<td>&nbsp;</td>"
-                f"<td>&nbsp;</td>"
-                "</tr>"
-            )
+    def print_kitting_card(self):
+        try:
+            alloc = self.planner_tab.base_model._alloc
+            base_df = self.planner_tab.base_model._df
+            kitting_df = self.kitting_tab.model._df if self.kitting_tab else None
 
-        html.append("</table></body></html>")
-        html_str = "\n".join(html)
+            if not alloc or base_df is None or base_df.empty:
+                QMessageBox.information(self, "No data", "No allocation data to print.")
+                return
 
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setPageOrientation(QPrinter.PageOrientation.Landscape)
+            if kitting_df is None or kitting_df.empty:
+                rows = len(kitting_df) if kitting_df is not None else "None"
+                has_tab = self.kitting_tab is not None
+                QMessageBox.warning(self, "No Kitting Data", 
+                    f"Kitting data is not loaded.\n(Debug: Tab={has_tab}, Rows={rows})\n\nPlease go to the 'Kitting' tab and click 'Update' to upload/load your Kitting Card file.")
+                return
 
-        dlg = QPrintDialog(printer, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        doc = QTextDocument()
-        doc.setDefaultFont(QFont("Segoe UI", 8))
-        doc.setHtml(html_str)
-        doc.print(printer)
+            # --- Target Date ---
+            target_date = self.print_date.date().toString("dd-MMM-yy")
+
+            # --- Identify Columns in Planner ---
+            def find_col_idx(candidates):
+                col_name = PlannerTab._find_column(base_df, candidates)
+                if col_name is not None and col_name in base_df.columns:
+                    return base_df.columns.get_loc(col_name)
+                return None
+
+            col_prod = find_col_idx(["product", "product name", "product_name"])
+            col_code = find_col_idx(["code", "material code", "item code", "material_code", "product code"])
+            
+            kitting_cols = kitting_df.columns.tolist()
+            if len(kitting_cols) < 4:
+                 QMessageBox.warning(self, "Invalid Kitting Data", "Kitting data does not have enough columns.")
+                 return
+
+            # --- Identify Columns in Kitting ---
+            k_col_code = None
+            k_col_val = None
+            k_col_vol = None
+            
+            for i, c in enumerate(kitting_cols):
+                cl = str(c).strip().lower()
+                if cl == "code": k_col_code = c
+                if cl == "value": k_col_val = c
+                if "volumtric type" in cl or "volumetric type" in cl:
+                     k_col_vol = c
+            
+            # Fallback for Volumetric Type if not found by name
+            if not k_col_vol and len(kitting_cols) > 4:
+                 # Assumes standard structure: Code, Name, Attr, Value, Volumetric Type...
+                 k_col_vol = kitting_cols[4]
+
+            if not k_col_code or not k_col_val:
+                 QMessageBox.warning(self, "Invalid Kitting Data", "Could not find 'Code' or 'Value' columns in Kitting file.")
+                 return
+
+            # Build map
+            kitting_map = {}
+            
+            def normalize_key(val):
+                s = str(val).strip().lower()
+                if s.endswith(".0"):
+                    s = s[:-2]
+                return s
+
+            for idx, row in kitting_df.iterrows():
+                c_val = normalize_key(row[k_col_code])
+                t_val = str(row[k_col_val]).strip().lower()
+                if c_val and t_val:
+                    kitting_map[(c_val, t_val)] = row
+
+            # --- Collect Allocated Rows (Raw) ---
+            # We will group by (Product Name, Test Name, Analyst) to aggregate batches
+            # Key: (Product Name, Test Name, Analyst)
+            # Value: item count
+            grouped_data = {}
+            
+            # Helper to extract numeric volumetric value
+            def parse_volumetric(val_str):
+                import re
+                if not val_str: return 0.0
+                # Extract first float number found
+                match = re.search(r"(\d+(\.\d+)?)", val_str)
+                if match:
+                    return float(match.group(1))
+                return 0.0
+
+            for (row, col), info in alloc.items():
+                items_to_process = [info]
+                if "history" in info:
+                    items_to_process.extend(info.get("history", []))
+
+                for item in items_to_process:
+                    analyst = item.get("analyst")
+                    date_str = item.get("date")
+                    if not analyst or date_str != target_date:
+                        continue
+                        
+                    if row < 0 or row >= len(base_df) or col < 0 or col >= base_df.shape[1]:
+                        continue
+
+                    # Basic Info
+                    test_name_raw = str(base_df.iat[row, col]).strip()
+                    if not test_name_raw: 
+                        continue
+                    
+                    analyst_name = analyst
+                    prod_name = str(base_df.iat[row, col_prod]).strip() if col_prod is not None else ""
+                    mat_code = str(base_df.iat[row, col_code]).strip() if col_code is not None else ""
+                    
+                    # Group Key
+                    # We group by Product + Test + Analyst (so if multiple analysts do same test, they are separate)
+                    # User asked to "display only one row", likely per product-test combination.
+                    # Assuming same analyst for simplicity or if different analysts do same batch it splits.
+                    # Let's group by (Analyst, Product Name, Test Name) to be safe for assignment sheet.
+                    group_key = (analyst_name, prod_name, test_name_raw)
+                    
+                    if group_key not in grouped_data:
+                        # Initialize group
+                        grouped_data[group_key] = {
+                            "count": 0,
+                            "mat_code": mat_code,
+                            "vol_val": "",
+                            "req_lines": [],
+                            "missing_kitting": False
+                        }
+                    
+                    grouped_data[group_key]["count"] += 1
+                    
+                    # Store Kitting info (only need to do once per group really, but refreshing is fine)
+                    if grouped_data[group_key]["count"] == 1:
+                        norm_code = normalize_key(mat_code)
+                        test_lower = test_name_raw.lower()
+                        k_row = kitting_map.get((norm_code, test_lower))
+                        
+                        if k_row is not None:
+                            # Volumetric Type
+                            vol_val = ""
+                            if k_col_vol:
+                                val = k_row[k_col_vol]
+                                vol_val = "" if pd.isna(val) else str(val).strip()
+                            
+                            grouped_data[group_key]["vol_val"] = vol_val
+
+                            # Requirements
+                            req_lines = []
+                            for c_name in kitting_cols:
+                                if c_name in [k_col_code, k_col_val, k_col_vol, "Attribute", "Product Name"]:
+                                    continue
+                                
+                                val = k_row[c_name]
+                                if pd.isna(val) or str(val).strip() == "":
+                                    continue
+                                
+                                val_str = str(val).strip()
+                                req_lines.append(f"<b>{c_name}</b>: {val_str}")
+                            
+                            grouped_data[group_key]["req_lines"] = req_lines
+                        else:
+                            grouped_data[group_key]["missing_kitting"] = True
+
+            if not grouped_data:
+                QMessageBox.information(self, "No data", f"No matching allocations found for Kitting Card on {target_date}.")
+                return
+
+            # --- Generate Final Rows ---
+            report_rows = []
+            for (analyst, prod, test), data in grouped_data.items():
+                count = data["count"]
+                vol_str = data["vol_val"]
+                
+                row_data = {
+                    "_meta_missing": data["missing_kitting"],
+                    "Analyst": analyst,
+                    "Product Name": prod,
+                    "Test": test,
+                    "Volumetric Type": vol_str,
+                    "No. of Batches": str(count),
+                    "Requirement": "<br>".join(data["req_lines"])
+
+                }
+                report_rows.append(row_data)
+
+            # --- Generate HTML ---
+            # Enforce specific column order
+            all_keys = ["Analyst", "Product Name", "Test", "Volumetric Type", "No. of Batches", "Requirement"]
+            
+            html_parts = [
+                "<html><head><style>",
+                "body { font-family: 'Segoe UI', sans-serif; font-size: 8pt; }",
+                "table { border-collapse: collapse; width: 100%; }",
+                "th { border: 1px solid #000; padding: 4px; background-color: #f0f0f0; text-align: left; font-size: 8pt; }",
+                "td { border: 1px solid #000; padding: 4px; vertical-align: top; font-size: 8pt; }",
+                ".missing { color: red; background-color: #fff1f2; }", 
+                "</style></head><body>",
+                f"<h2>Kitting Card Report - {target_date}</h2>",
+                "<table>",
+                "<thead><tr>"
+            ]
+            
+            for k in all_keys:
+                html_parts.append(f"<th>{k}</th>")
+            html_parts.append("</tr></thead><tbody>")
+            
+            for r in report_rows:
+                missing = r.get("_meta_missing", False)
+                row_class = "class='missing'" if missing else ""
+                
+                html_parts.append(f"<tr {row_class}>")
+                for k in all_keys:
+                    val = r.get(k, "")
+                    html_parts.append(f"<td>{val}</td>")
+                html_parts.append("</tr>")
+                
+            html_parts.append("</tbody></table></body></html>")
+            full_html = "\n".join(html_parts)
+            
+            # Print Dialog (Landscape preferred for many columns)
+            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+            printer.setPageOrientation(QPageLayout.Orientation.Landscape)
+            
+            dlg = QPrintDialog(printer, self)
+            if dlg.exec() == QDialog.DialogCode.Accepted:
+                doc = QTextDocument()
+                doc.setDefaultStyleSheet("body { font-family: Segoe UI; }")
+                doc.setHtml(full_html)
+                doc.print(printer)
+
+        except Exception as e:
+            QMessageBox.critical(self, "Kitting Print Error", f"An error occurred:\n{str(e)}")
+            import traceback
+            traceback.print_exc()
+
+
+# ---- Other Tabs (unchanged) ...
+
+
 
 
 # ---- Simple bar chart widget (Qt painter) ------------------------------
@@ -1669,7 +2944,7 @@ class AnalyticsTab(QWidget):
         valid_rows = set(df.index.tolist())
 
         # count samples per analyst (by sample key)
-        sample_key_idx = DataFrameModel.SAMPLE_KEY_COL_INDEX
+        sample_key_idx = self.planner_tab.base_model.get_sample_key_index()
         samples_by_analyst: dict[str, set[str]] = {}
 
         for (r, _c), info in alloc.items():
@@ -1734,6 +3009,9 @@ class AvailabilityTab(QWidget):
 
         top_layout = QHBoxLayout()
         self.upload_btn = QPushButton("Upload shift schedule (Preparators)")
+        if IS_READ_ONLY:
+            self.upload_btn.setEnabled(False)
+            self.upload_btn.setToolTip("Disabled in Read-Only Mode")
         top_layout.addWidget(self.upload_btn)
         top_layout.addStretch(1)
         main_layout.addLayout(top_layout)
@@ -1820,37 +3098,274 @@ class AvailabilityTab(QWidget):
         self.view.resizeRowsToContents()
 
 
+
+
+# ---- Vertical Header View ---------------------------------------------
+class VerticalHeaderView(QHeaderView):
+    def __init__(self, orientation, parent=None):
+        super().__init__(orientation, parent)
+        self.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+
+    def sizeHint(self):
+        # We need more height for vertical text
+        return QSize(0, 120)  # Adjust height as needed
+
+    def paintSection(self, painter, rect, logicalIndex):
+        painter.save()
+        # Draw background (standard gray)
+        painter.fillRect(rect, QColor("#e0e0e0"))
+        # Draw border
+        painter.setPen(QColor("#a0a0a0"))
+        painter.drawRect(rect)
+
+        # Draw text
+        data = self.model().headerData(logicalIndex, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
+        if data:
+            painter.translate(rect.left(), rect.bottom())
+            painter.rotate(-90)
+            
+            # Draw text in the rotated coordinate system
+            # Text starts at (0, 0) which is now (left, bottom) of original rect
+            # We want it centered vertically in the band (which is now horizontal height)
+            # and left-aligned (which is now bottom-up)
+            
+            # Available width for text is the original header height (approx 120)
+            # Available height for text is the column width (rect.width())
+            
+            text_rect = QRectF(5, 0, 110, rect.width()) 
+            # 5px padding from bottom
+            
+            painter.setPen(Qt.GlobalColor.black)
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(data))
+            
+        painter.restore()
+
+
+# ---- Kitting Tab ------------------------------------------------------
+class KittingTab(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.base_model = SimpleDFModel(mode="plain")
+        self.proxy_model = MultiFilterProxyModel(self)
+        self.proxy_model.setSourceModel(self.base_model)
+        
+        # New: List to track filter widgets so we can clear them on update
+        self.filter_widgets = []
+        
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(16, 16, 16, 16)
+        main_layout.setSpacing(12)
+
+        # Top bar
+        top_layout = QHBoxLayout()
+        self.update_btn = QPushButton("Update (Reload from Excel)")
+        # Make button distinct/primary style - BLUE
+        self.update_btn.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #3b82f6, stop:1 #2563eb);
+                color: white;
+                font-weight: bold;
+                border: none;
+                padding: 6px 12px;
+                border-radius: 8px;
+            }
+            QPushButton:hover {
+                background: #1e40af;
+            }
+        """)
+        if IS_READ_ONLY:
+            self.update_btn.setEnabled(False)
+            self.update_btn.setToolTip("Disabled in Read-Only Mode")
+            # Style for disabled?
+            self.update_btn.setStyleSheet("background: #ccc; color: #666; font-weight: bold; border-radius: 8px; padding: 6px 12px;")
+            
+        top_layout.addWidget(self.update_btn)
+        
+        # Filter Layout (added next to or below buttons?)
+        # Let's put it below buttons to mimic PlannerTab style, or inline if few?
+        # PlannerTab puts it below. Let's add a separate layout for filters.
+        top_layout.addStretch(1)
+        main_layout.addLayout(top_layout)
+
+        # Filter Container
+        self.filter_layout = QHBoxLayout()
+        self.filter_layout.setContentsMargins(0, 0, 0, 0)
+        self.filter_layout.setSpacing(10)
+        main_layout.addLayout(self.filter_layout)
+
+        # Table
+        self.view = QTableView()
+        self.view.setModel(self.proxy_model) # Use proxy
+        self.view.setAlternatingRowColors(True)
+        # Standard styling is inherited from global stylesheet or application style, 
+        # but let's ensure it looks consistent
+        self.view.verticalHeader().setVisible(False)
+        self.view.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.view.horizontalHeader().setStretchLastSection(True)
+        main_layout.addWidget(self.view, 1)
+
+        self.update_btn.clicked.connect(self.choose_and_load_file)
+
+        # Initial load (try default file silently)
+        self.load_default_file()
+    
+    # Expose model property for compatibility with other tabs trying to access .model._df
+    @property
+    def model(self):
+        return self.base_model
+
+    def load_default_file(self):
+        filename = "Copy of Kitting card.xlsx"
+        paths_to_try = [
+            Path(filename),
+            Path(__file__).parent / filename,
+            Path(os.getcwd()) / filename
+        ]
+        found_path = None
+        for p in paths_to_try:
+            if p.exists():
+                found_path = p
+                break
+        
+        if found_path:
+            self._read_and_display(found_path)
+
+    def choose_and_load_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Kitting Excel File",
+            "",
+            "Excel Files (*.xlsx *.xls)"
+        )
+        if not path:
+            return
+        
+        self._read_and_display(Path(path), show_success=True)
+
+    def _read_and_display(self, path: Path, show_success=False):
+        try:
+            df = pd.read_excel(path)
+            # Basic cleanup if needed (e.g. fill na)
+            df = df.fillna("")
+            self.base_model.setDataFrame(df)
+            
+            # Apply Vertical Header
+            v_header = VerticalHeaderView(Qt.Orientation.Horizontal, self.view)
+            self.view.setHorizontalHeader(v_header)
+            
+            # Identify "Volumetric Type" column index
+            vol_idx = -1
+            for i, col in enumerate(df.columns):
+                c_str = str(col).strip().lower()
+                if "volumetric type" in c_str or "volumtric type" in c_str:
+                    vol_idx = i
+                    break
+            
+            # If not found, maybe default to index 4 (Code, Prod, Attr, Value, Vol...)
+            if vol_idx == -1 and len(df.columns) >= 5:
+                vol_idx = 4
+            
+            # Resize Columns
+            for i in range(len(df.columns)):
+                if vol_idx != -1 and i > vol_idx:
+                    self.view.setColumnWidth(i, 35) # Narrow width for attributes
+                else:
+                    self.view.resizeColumnToContents(i)
+                    # Ensure minimum width for readability
+                    if self.view.columnWidth(i) < 50:
+                         self.view.setColumnWidth(i, 50)
+
+            # Build Filters
+            self._build_filters(df)
+            
+            if show_success:
+                 QMessageBox.information(self, "Success", "Kitting data updated successfully.")
+
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to load Kitting Excel:\n{e}")
+
+    def _build_filters(self, df: pd.DataFrame):
+        # Clear existing
+        for w in self.filter_widgets:
+            w.deleteLater()
+        self.filter_widgets.clear()
+        
+        while self.filter_layout.count():
+            item = self.filter_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        self.proxy_model.column_text_filters.clear()
+        self.proxy_model.column_value_sets.clear()
+        self.proxy_model.invalidateFilter()
+        
+        # We only want filters for "Code" and "Product Name"
+        # Let's find their indices
+        target_cols = {}
+        for i, col in enumerate(df.columns):
+            c_str = str(col).strip().lower()
+            if "code" in c_str or "material code" in c_str:
+                if "code" not in target_cols: target_cols["code"] = i
+            if "product" in c_str or "product name" in c_str:
+                if "product" not in target_cols: target_cols["product"] = i
+        
+        # Build widgets
+        for key, col_idx in target_cols.items():
+            col_name = df.columns[col_idx]
+            
+            # Container
+            container = QWidget()
+            layout_v = QVBoxLayout(container)
+            layout_v.setContentsMargins(0, 0, 0, 0)
+            layout_v.setSpacing(2)
+            
+            # Label
+            lbl = QLabel(f"Filter {col_name}:")
+            lbl.setStyleSheet("font-weight: bold; color: #555;")
+            layout_v.addWidget(lbl)
+            
+            # Text Input (QLineEdit)
+            txt = QLineEdit()
+            txt.setPlaceholderText(f"Type to filter {col_name}...")
+            txt.setClearButtonEnabled(True) # Adds a small 'x' to clear
+            
+            # Connect
+            # Need to capture col_idx in a closure
+            txt.textChanged.connect(lambda text, c=col_idx: self.proxy_model.setTextFilterForColumn(c, text))
+            
+            layout_v.addWidget(txt)
+            
+            container.setFixedWidth(200) # Slightly wider for typing
+            self.filter_layout.addWidget(container)
+            self.filter_widgets.append(container) # store to delete later
+
+        self.filter_layout.addStretch(1)
+
 # ---- Main window ------------------------------------------------------
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("QC Sample Planning")
+        title_suffix = " (Read-Only)" if IS_READ_ONLY else ""
+        self.setWindowTitle("QC Alloc Planner v3" + title_suffix)
         self.resize(1400, 880)
 
         load_shift_state()
 
         tabs = QTabWidget()
         self.planner_tab = PlannerTab()
-        self.alloc_matrix_tab = AllocationMatrixTab(self.planner_tab)
+        self.kitting_tab = KittingTab()
+        self.alloc_matrix_tab = AllocationMatrixTab(self.planner_tab, self.kitting_tab)
         self.availability_tab = AvailabilityTab()
+        self.kitting_tab = KittingTab()
         self.analytics_tab = AnalyticsTab(self.planner_tab)
 
         tabs.addTab(self.planner_tab, "Planning dashboard")
+        tabs.addTab(self.kitting_tab, "Kitting")
         tabs.addTab(self.alloc_matrix_tab, "Allocation matrix")
         tabs.addTab(self.availability_tab, "Analyst availability")
         tabs.addTab(self.analytics_tab, "Analytics")
 
         self.setCentralWidget(tabs)
-
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #eef2ff;
-            }
-            QTabBar::tab {
-                padding: 8px 16px;
-                font-weight: 700;
-            }
-        """)
 
     def closeEvent(self, event):
         self.planner_tab.save_state()
@@ -1860,10 +3375,150 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
-    # set bold global font
+    # Modern clean font (standard weight)
     font = QFont("Segoe UI", 10)
-    font.setWeight(QFont.Weight.Bold)
+    # font.setWeight(QFont.Weight.Bold) # Disabled for cleaner look
     app.setFont(font)
+    
+    app.setStyleSheet("""
+        /* Global Application Styles */
+        QWidget {
+            font-family: "Segoe UI", sans-serif;
+            color: #2d3436;
+        }
+        
+        QMainWindow, QDialog {
+            background-color: #f8f9fa; /* Light grey/white background */
+        }
+
+        /* Tabs */
+        QTabWidget::pane {
+            border: 1px solid #dfe6e9;
+            background: white;
+            border-radius: 6px;
+            top: -1px; 
+        }
+        QTabBar::tab {
+            background: #e9ecef;
+            color: #636e72;
+            border: 1px solid #dfe6e9;
+            border-bottom: none;
+            padding: 8px 20px;
+            margin-right: 2px;
+            border-top-left-radius: 6px;
+            border-top-right-radius: 6px;
+            font-weight: 600;
+        }
+        QTabBar::tab:selected {
+            background: white;
+            color: #2d3436;
+            border-bottom: 1px solid white; /* Blend with pane */
+        }
+        QTabBar::tab:hover {
+            background: #f1f3f5;
+        }
+
+        /* Buttons */
+        QPushButton {
+            background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #3b82f6, stop:1 #2563eb);
+            color: #ffffff;
+            border-radius: 8px;
+            padding: 6px 14px;
+            border: none;
+            font-weight: 700;
+        }
+        QPushButton:hover {
+            background: #1e40af;
+        }
+        QPushButton:pressed {
+            background-color: #1e3a8a;
+        }
+        
+        /* Input Fields */
+        QLineEdit, QComboBox, QDateEdit, QSpinBox {
+            background-color: white;
+            border: 1px solid #dfe6e9;
+            border-radius: 5px;
+            padding: 4px 8px;
+            color: #2d3436;
+        }
+        QLineEdit:focus, QComboBox:focus {
+            border: 1px solid #6c5ce7; /* Modern purple/blue focus */
+        }
+
+        /* Tables */
+        QTableView {
+            background-color: white;
+            border: 1px solid #dfe6e9;
+            border-radius: 4px;
+            gridline-color: #f1f2f6;
+            selection-background-color: #a29bfe; /* Soft purple selection */
+            selection-color: white;
+        }
+        QHeaderView::section {
+            background-color: #f8f9fa;
+            border: none;
+            border-bottom: 2px solid #dfe6e9;
+            padding: 6px;
+            font-weight: bold;
+            color: #636e72;
+        }
+        
+        /* Calendar Widget Specifics */
+        QCalendarWidget QWidget#qt_calendar_navigationbar {
+            background-color: #f8f9fa;
+            border-bottom: 1px solid #dfe6e9;
+        }
+        QCalendarWidget QToolButton {
+            color: #2d3436;
+            background-color: transparent;
+            border: none;
+            border-radius: 4px;
+            padding: 4px;
+        }
+        QCalendarWidget QToolButton:hover {
+            background-color: #dfe6e9;
+        }
+        QCalendarWidget QToolButton::menu-indicator {
+            image: none;
+        }
+        QCalendarWidget QSpinBox {
+            background-color: white;
+            color: #2d3436;
+        }
+        QCalendarWidget QAbstractItemView:enabled {
+            background-color: white;
+            color: #2d3436;
+            selection-background-color: #6c5ce7;
+            selection-color: white;
+            outline: none;
+        }
+
+        /* Scrollbars */
+        QScrollBar:vertical {
+            border: none;
+            background: #f1f2f6;
+            width: 10px;
+            border-radius: 5px;
+        }
+        QScrollBar::handle:vertical {
+            background: #b2bec3;
+            border-radius: 5px;
+        }
+        QScrollBar::handle:vertical:hover {
+            background: #636e72;
+        }
+        QScrollBar:horizontal {
+            border: none;
+            background: #f1f2f6;
+            height: 10px;
+            border-radius: 5px;
+        }
+        QScrollBar::handle:horizontal {
+            background: #b2bec3;
+            border-radius: 5px;
+        }
+    """)
     win = MainWindow()
     win.show()
     sys.exit(app.exec())
