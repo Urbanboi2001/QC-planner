@@ -1,6 +1,10 @@
 {
   "name": "frontend",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Urbanboi2001/QC-planner.git"
+  },
   "version": "0.0.0",
   "type": "module",
   "scripts": {
