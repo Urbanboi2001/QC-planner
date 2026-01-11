@@ -13,14 +13,16 @@ from PyQt6.QtWidgets import (
     QFormLayout, QDialogButtonBox, QTabWidget, QMenu, QHeaderView,
     QDateEdit, QLabel, QComboBox, QToolButton, QCalendarWidget,
     QWidgetAction, QCheckBox, QScrollArea, QTableWidget, QTableWidgetItem,
-    QAbstractItemView
+    QAbstractItemView, QListWidget, QListWidgetItem, QStackedWidget,
+    QStyledItemDelegate
 )
 from PyQt6.QtCore import (
     Qt, QAbstractTableModel, QModelIndex, QVariant, QSortFilterProxyModel,
     QDate, QRectF, QSize
 )
 from PyQt6.QtGui import (
-    QFont, QTextDocument, QBrush, QColor, QPainter, QAction, QPageLayout
+    QFont, QTextDocument, QBrush, QColor, QPainter, QAction, QPageLayout,
+    QPainterPath
 )
 from PyQt6.QtPrintSupport import QPrinter, QPrintDialog
 
@@ -357,6 +359,41 @@ class DataFrameModel(QAbstractTableModel):
                     return QBrush(QColor("#00B0F0"))
                 elif status == "completed":
                     return QBrush(QColor("#3D20D0"))
+
+            if info:
+                # Flagged (OOS/OOT/DEV) check
+                if info.get("flag"):
+                    return QBrush(QColor("#fff1f2")) # Rose-50 (Extremely Subtle)
+                
+                st = info.get("status", "").lower()
+                if st == "allocated":
+                    return QBrush(QColor("#f0f9ff")) # Sky-50
+                if st == "completed":
+                    # Very subtle green
+                    return QBrush(QColor("#f0fdf4")) # Green-50
+                # Outside Lab Colors
+                if st == "outside_sent":
+                    return QBrush(QColor("#fff7ed")) # Orange-50
+                if st == "outside_under_analysis":
+                    return QBrush(QColor("#fffff0")) # Ivory (Very subtle yellow)
+                if st == "outside_completed":
+                    return QBrush(QColor("#f0fdf4")) # Green-50
+
+        if role == Qt.ItemDataRole.ForegroundRole:
+             # Match foreground text colors (Darker for readability against light bg)
+            key = (row, col)
+            info = self._alloc.get(key)
+            if info:
+                 if info.get("flag"): return QBrush(QColor("#881337")) # Rose-900
+                 
+                 st = info.get("status", "").lower()
+                 if st == "allocated": return QBrush(QColor("#0c4a6e")) # Sky-900
+                 if st == "completed": return QBrush(QColor("#14532d")) # Green-900
+                 if st == "outside_sent": return QBrush(QColor("#7c2d12")) # Orange-900
+                 if st == "outside_under_analysis": return QBrush(QColor("#713f12")) # Yellow-900
+                 if st == "outside_completed": return QBrush(QColor("#14532d"))
+
+
 
         if role == Qt.ItemDataRole.ToolTipRole:
             key = (row, col)
@@ -767,6 +804,71 @@ class DataFrameModel(QAbstractTableModel):
         if len(statuses) == 1:
             return statuses.pop()
         return "mixed"
+
+    # ---- Outside Lab Logic ----
+    def send_to_outside_lab(self, cells, date_str):
+        for (row, col) in cells:
+            self._alloc[(row, col)] = {
+                "analyst": "Outside Lab",
+                "date": date_str,
+                "status": "outside_sent"
+            }
+        
+        if not cells: return
+        self._emit_change_for_cells(cells)
+
+    def mark_outside_under_analysis(self, cells):
+        for (row, col) in cells:
+            info = self._alloc.get((row, col))
+            if info:
+                info["status"] = "outside_under_analysis"
+                self._alloc[(row, col)] = info
+        if not cells: return
+        self._emit_change_for_cells(cells)
+
+    def mark_outside_completed(self, cells):
+        for (row, col) in cells:
+            info = self._alloc.get((row, col))
+            if info:
+                info["status"] = "outside_completed"
+                self._alloc[(row, col)] = info
+        if not cells: return
+        self._emit_change_for_cells(cells)
+
+    def revert_outside_status(self, cells):
+        for (row, col) in cells:
+            info = self._alloc.get((row, col))
+            if not info: continue
+            
+            st = info.get("status", "")
+            if st == "outside_completed":
+                info["status"] = "outside_sent"
+                self._alloc[(row, col)] = info
+            elif st == "outside_under_analysis":
+                 # Fallback: if legacy state, revert to sent
+                info["status"] = "outside_sent"
+                self._alloc[(row, col)] = info
+            elif st == "outside_sent":
+                # Revert to unallocated
+                del self._alloc[(row, col)]
+                
+        if not cells: return
+        self._emit_change_for_cells(cells)
+
+
+    def _emit_change_for_cells(self, cells):
+        rows = [r for r, _ in cells]
+        cols = [c for _, c in cells]
+        top_left = self.index(min(rows), min(cols))
+        bottom_right = self.index(max(rows), max(cols))
+        self.dataChanged.emit(top_left, bottom_right, [
+            Qt.ItemDataRole.ForegroundRole,
+            Qt.ItemDataRole.ToolTipRole,
+            Qt.ItemDataRole.BackgroundRole
+        ])
+        for r in set(rows):
+            self._update_row_status(r)
+
 
     def calculate_append_changes(self, new_df: pd.DataFrame, update_columns: list[str]) -> dict:
         """
@@ -1278,6 +1380,7 @@ class ChangeReviewDialog(QDialog):
 class PlannerTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setObjectName("PlannerTab")
 
         self.filter_widgets: list[QWidget] = []
         self.tests_column_indices: set[int] = set()
@@ -1359,11 +1462,11 @@ class PlannerTab(QWidget):
 
         # Modern light theme with curves
         self.setStyleSheet("""
-            QWidget {
+            QWidget#PlannerTab {
                 background: #f3f4f6;
                 color: #0f172a;
                 font-family: 'Segoe UI', sans-serif;
-                font-size: 10pt;
+                font-size: 9pt;
             }
             QTableView {
                 background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #ffffff, stop:1 #fbfdff);
@@ -1384,27 +1487,15 @@ class PlannerTab(QWidget):
                 font-weight: 700;
                 border-top-left-radius: 8px;
                 border-top-right-radius: 8px;
+                border-top-right-radius: 8px;
             }
             QLineEdit {
-                background: #ffffff;
-                border: 1px solid #e2e8f0;
                 border-radius: 8px;
                 padding: 4px 8px;
             }
             QLabel {
                 font-size: 10pt;
-                color: #374151;
-            }
-            QPushButton {
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #3b82f6, stop:1 #2563eb);
-                color: #ffffff;
-                border-radius: 8px;
-                padding: 6px 12px;
-                border: none;
-                font-weight: 700;
-            }
-            QPushButton:hover {
-                background: #1e40af;
+                color: #334155;
             }
             QToolButton {
                 background: transparent;
@@ -1977,6 +2068,12 @@ class PlannerTab(QWidget):
             act_alloc = QAction("Allocate to analyst…", self)
             act_alloc.triggered.connect(lambda: self.allocate_selected(cells))
             menu.addAction(act_alloc)
+
+            # Outside Lab Action
+            act_outside = QAction("Send to outside testing lab...", self)
+            act_outside.triggered.connect(lambda: self.send_to_outside_lab_selected(cells))
+            menu.addAction(act_outside)
+
         elif status == "allocated":
             # Check if flagged
             is_flagged = False
@@ -2039,6 +2136,22 @@ class PlannerTab(QWidget):
                 act_realloc = QAction("Change allocation...", self)
                 act_realloc.triggered.connect(lambda: self.allocate_selected(cells))
                 menu.addAction(act_realloc)
+        elif status == "outside_sent":
+            act_comp = QAction("Mark Completed", self)
+            act_comp.triggered.connect(lambda: self.mark_outside_completed_selected(cells))
+            menu.addAction(act_comp)
+            
+            menu.addSeparator()
+            act_revert = QAction("Revert to Unallocated", self)
+            act_revert.triggered.connect(lambda: self.revert_outside_selected(cells))
+            menu.addAction(act_revert)
+
+        elif status == "outside_completed":
+            act_revert = QAction("Revert to Sent", self)
+            act_revert.triggered.connect(lambda: self.revert_outside_selected(cells))
+            menu.addAction(act_revert)
+
+
         else:
             act_done = QAction("All selected tests are already completed", self)
             act_done.setEnabled(False)
@@ -2183,6 +2296,57 @@ class PlannerTab(QWidget):
         self.base_model.allocate_next_stage(cells, stage_type, analyst, date_str)
         self.save_state()
 
+    def send_to_outside_lab_selected(self, cells):
+        # Ask for date
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Send to Outside Lab")
+        lay = QVBoxLayout(dlg)
+        
+        lay.addWidget(QLabel("Date sent:"))
+        date_edit = QDateEdit()
+        date_edit.setCalendarPopup(True)
+        date_edit.setDisplayFormat("dd-MMM-yy")
+        date_edit.setDate(QDate.currentDate())
+        # Fix dark mode issue in calendar
+        date_edit.setStyleSheet("""
+            QCalendarWidget QWidget {
+                color: black;
+                background-color: white;
+            }
+            QCalendarWidget QToolButton {
+                color: black;
+                background-color: #e0e0e0;
+            }
+            QCalendarWidget QMenu {
+                color: black;
+                background-color: white;
+            }
+        """)
+        lay.addWidget(date_edit)
+        
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        lay.addWidget(btns)
+        
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            date_str = date_edit.date().toString("dd-MMM-yy")
+            self.base_model.send_to_outside_lab(cells, date_str)
+            self.save_state()
+
+    def mark_outside_under_analysis_selected(self, cells):
+        self.base_model.mark_outside_under_analysis(cells)
+        self.save_state()
+
+    def mark_outside_completed_selected(self, cells):
+        self.base_model.mark_outside_completed(cells)
+        self.save_state()
+
+    def revert_outside_selected(self, cells):
+        self.base_model.revert_outside_status(cells)
+        self.save_state()
+
+
 
 # ---- Allocation Matrix Tab --------------------------------------------
 class AllocationMatrixTab(QWidget):
@@ -2230,6 +2394,7 @@ class AllocationMatrixTab(QWidget):
 
         self.view = QTableView()
         self.view.setModel(self.model)
+        self.view.setWordWrap(True)
         self.view.verticalHeader().setVisible(True)
         header = self.view.horizontalHeader()
         header.setStretchLastSection(False)
@@ -2615,44 +2780,20 @@ class AllocationMatrixTab(QWidget):
                         grouped_data[group_key] = {
                             "count": 0,
                             "mat_code": mat_code,
-                            "vol_val": "",
-                            "req_lines": [],
+                            "k_row": None,
                             "missing_kitting": False
                         }
                     
                     grouped_data[group_key]["count"] += 1
                     
                     # Store Kitting info (only need to do once per group really, but refreshing is fine)
+                    # Store Kitting info (only need to look up once)
                     if grouped_data[group_key]["count"] == 1:
                         norm_code = normalize_key(mat_code)
                         test_lower = test_name_raw.lower()
                         k_row = kitting_map.get((norm_code, test_lower))
-                        
-                        if k_row is not None:
-                            # Volumetric Type
-                            vol_val = ""
-                            if k_col_vol:
-                                val = k_row[k_col_vol]
-                                vol_val = "" if pd.isna(val) else str(val).strip()
-                            
-                            grouped_data[group_key]["vol_val"] = vol_val
-
-                            # Requirements
-                            req_lines = []
-                            for c_name in kitting_cols:
-                                if c_name in [k_col_code, k_col_val, k_col_vol, "Attribute", "Product Name"]:
-                                    continue
-                                
-                                val = k_row[c_name]
-                                if pd.isna(val) or str(val).strip() == "":
-                                    continue
-                                
-                                val_str = str(val).strip()
-                                req_lines.append(f"<b>{c_name}</b>: {val_str}")
-                            
-                            grouped_data[group_key]["req_lines"] = req_lines
-                        else:
-                            grouped_data[group_key]["missing_kitting"] = True
+                        grouped_data[group_key]["k_row"] = k_row
+                        grouped_data[group_key]["missing_kitting"] = (k_row is None)
 
             if not grouped_data:
                 QMessageBox.information(self, "No data", f"No matching allocations found for Kitting Card on {target_date}.")
@@ -2660,19 +2801,72 @@ class AllocationMatrixTab(QWidget):
 
             # --- Generate Final Rows ---
             report_rows = []
+            import re
+            
             for (analyst, prod, test), data in grouped_data.items():
                 count = data["count"]
-                vol_str = data["vol_val"]
+                k_row = data.get("k_row")
                 
+                vol_val = ""
+                req_lines = []
+                
+                if k_row is not None:
+                    # Volumetric Type
+                    if k_col_vol:
+                        val = k_row[k_col_vol]
+                        vol_val = "" if pd.isna(val) else str(val).strip()
+                    
+                    # Requirements
+                    for c_name in kitting_cols:
+                        if c_name in [k_col_code, k_col_val, k_col_vol, "Attribute", "Product Name"]:
+                            continue
+                        
+                        val = k_row[c_name]
+                        if pd.isna(val) or str(val).strip() == "":
+                            continue
+                        
+                        val_str = str(val).strip()
+                        
+                        # Apply Multiplication for specific columns
+                        c_lower = c_name.lower()
+                        should_multiply = False
+                        if "sample volumetric" in c_lower: should_multiply = True
+                        if "syringe filter" in c_lower: should_multiply = True
+                        if "syringe (nos)" in c_lower: should_multiply = True
+                        
+                        if should_multiply and count > 1:
+                            try:
+                                # Try parsing as direct float first
+                                f_val = float(val)
+                                new_val = f_val * count
+                                if new_val.is_integer():
+                                    val_str = str(int(new_val))
+                                else:
+                                    val_str = str(new_val)
+                            except ValueError:
+                                # Try extracting first number from string
+                                match = re.search(r"(\d+(\.\d+)?)", val_str)
+                                if match:
+                                    num_txt = match.group(1)
+                                    num_part = float(num_txt)
+                                    new_num = num_part * count
+                                    if new_num.is_integer():
+                                        new_num_str = str(int(new_num))
+                                    else:
+                                        new_num_str = str(new_num)
+                                    # Replace the first occurrence of the number
+                                    val_str = val_str.replace(num_txt, new_num_str, 1)
+
+                        req_lines.append(f"<b>{c_name}</b>: {val_str}")
+
                 row_data = {
                     "_meta_missing": data["missing_kitting"],
                     "Analyst": analyst,
                     "Product Name": prod,
                     "Test": test,
-                    "Volumetric Type": vol_str,
+                    "Volumetric Type": vol_val,
                     "No. of Batches": str(count),
-                    "Requirement": "<br>".join(data["req_lines"])
-
+                    "Requirement": "<br>".join(req_lines)
                 }
                 report_rows.append(row_data)
 
@@ -3380,7 +3574,7 @@ class VerticalHeaderView(QHeaderView):
 
     def sizeHint(self):
         # We need more height for vertical text
-        return QSize(0, 120)  # Adjust height as needed
+        return QSize(0, 200)  # Increased from 120 to 200
 
     def paintSection(self, painter, rect, logicalIndex):
         painter.save()
@@ -3401,16 +3595,68 @@ class VerticalHeaderView(QHeaderView):
             # We want it centered vertically in the band (which is now horizontal height)
             # and left-aligned (which is now bottom-up)
             
-            # Available width for text is the original header height (approx 120)
+            # Available width for text is the original header height (approx 120 -> 200)
             # Available height for text is the column width (rect.width())
             
-            text_rect = QRectF(5, 0, 110, rect.width()) 
+            text_rect = QRectF(5, 0, 190, rect.width()) 
             # 5px padding from bottom
             
             painter.setPen(Qt.GlobalColor.black)
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(data))
             
         painter.restore()
+
+
+# ---- Status Delegate (Pills) ------------------------------------------
+class StatusDelegate(QStyledItemDelegate):
+    def paint(self, painter, option, index):
+        # Data is the text
+        text = index.data(Qt.ItemDataRole.DisplayRole)
+        if not text:
+            return
+        
+        text = str(text)
+        
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        
+        # Determine color based on text (Subtle Pastel Theme)
+        bg_color = QColor("#f9fafb") # gray-50
+        txt_color = QColor("#111827") # gray-900
+        
+        t_lower = text.lower()
+        if "alloc" in t_lower:
+            bg_color = QColor("#f0f9ff") # Sky-50
+            txt_color = QColor("#0c4a6e")
+        elif "under" in t_lower:
+            bg_color = QColor("#fffff0") # Ivory
+            txt_color = QColor("#713f12")
+        elif "comp" in t_lower:
+            bg_color = QColor("#f0fdf4") # Green-50
+            txt_color = QColor("#14532d")
+        elif "sent" in t_lower or "outside" in t_lower:
+            bg_color = QColor("#fff7ed") # Orange-50
+            txt_color = QColor("#7c2d12")
+        elif "oos" in t_lower or "oot" in t_lower or "dev" in t_lower:
+             bg_color = QColor("#fff1f2") # Rose-50
+             txt_color = QColor("#881337")
+
+        # Draw background (pill)
+        rect = option.rect
+        # add padding
+        pill_rect = rect.adjusted(4, 4, -4, -4)
+        
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(pill_rect), 10, 10)
+        
+        painter.fillPath(path, bg_color)
+        
+        # Draw text centered
+        painter.setPen(txt_color)
+        painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, text)
+        
+        painter.restore()
+
 
 
 # ---- Kitting Tab ------------------------------------------------------
@@ -3432,24 +3678,9 @@ class KittingTab(QWidget):
         top_layout = QHBoxLayout()
         self.update_btn = QPushButton("Update (Reload from Excel)")
         # Make button distinct/primary style - BLUE
-        self.update_btn.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #3b82f6, stop:1 #2563eb);
-                color: white;
-                font-weight: bold;
-                border: none;
-                padding: 6px 12px;
-                border-radius: 8px;
-            }
-            QPushButton:hover {
-                background: #1e40af;
-            }
-        """)
         if IS_READ_ONLY:
             self.update_btn.setEnabled(False)
             self.update_btn.setToolTip("Disabled in Read-Only Mode")
-            # Style for disabled?
-            self.update_btn.setStyleSheet("background: #ccc; color: #666; font-weight: bold; border-radius: 8px; padding: 6px 12px;")
             
         top_layout.addWidget(self.update_btn)
         
@@ -3613,6 +3844,164 @@ class KittingTab(QWidget):
 
         self.filter_layout.addStretch(1)
 
+# ---- Outside Lab Tab --------------------------------------------------
+class OutsideLabTab(QWidget):
+    def __init__(self, planner_tab: PlannerTab, parent=None):
+        super().__init__(parent)
+        self.planner_tab = planner_tab
+        self.model = SimpleDFModel(mode="plain")
+
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(16, 16, 16, 16)
+        main_layout.setSpacing(12)
+
+        top_layout = QHBoxLayout()
+        self.refresh_btn = QPushButton("Refresh List")
+        self.export_btn = QPushButton("Export to Excel")
+        
+        top_layout.addWidget(self.refresh_btn)
+        top_layout.addWidget(self.export_btn)
+        top_layout.addStretch(1)
+        main_layout.addLayout(top_layout)
+
+        self.view = QTableView()
+        self.view.setModel(self.model)
+        self.view.verticalHeader().setVisible(True)
+        header = self.view.horizontalHeader()
+        header.setStretchLastSection(True)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        main_layout.addWidget(self.view, 1)
+
+        self.refresh_btn.clicked.connect(self.update_view)
+        self.export_btn.clicked.connect(self.export_excel)
+
+    def _build_outside_df(self) -> pd.DataFrame:
+        alloc = self.planner_tab.base_model._alloc
+        base_df = self.planner_tab.base_model._df
+        if not alloc or base_df is None or base_df.empty:
+            return pd.DataFrame()
+
+        def find_col(candidates):
+            return PlannerTab._find_column(base_df, candidates)
+
+        week_col = find_col(["week"])
+        sample_col = find_col(["sample type", "sample_type", "sampletype"])
+        product_col = find_col(["product", "product name", "product_name"])
+        batch_col = find_col(["batch no", "batch number", "sfg batch no", "batch", "batch_no", "batch no."])
+
+        rows = []
+        
+        # Iterate all allocations
+        for (row, col), info in alloc.items():
+            if info.get("analyst") != "Outside Lab":
+                continue
+            
+            # Validate row/col
+            if row < 0 or row >= len(base_df) or col < 0 or col >= base_df.shape[1]:
+                continue
+            
+            date_sent = info.get("date", "")
+            status_code = info.get("status", "")
+            
+            # Map status code to readable
+            status_map = {
+                "outside_sent": "Sent",
+                "outside_under_analysis": "Under Analysis",
+                "outside_completed": "Completed"
+            }
+            readable_status = status_map.get(status_code, status_code)
+            
+            # Get cell values
+            test_val = base_df.iat[row, col]
+            if pd.isna(test_val) or str(test_val).strip() == "":
+                continue
+                
+            def safe(v): return "" if pd.isna(v) else str(v).strip()
+
+            week_val = base_df[week_col].iat[row] if week_col else ""
+            sample_val = base_df[sample_col].iat[row] if sample_col else ""
+            prod_val = base_df[product_col].iat[row] if product_col else ""
+            batch_val = base_df[batch_col].iat[row] if batch_col else ""
+            
+            rows.append({
+                "Date Sent": date_sent,
+                "Week": safe(week_val),
+                "Sample Type": safe(sample_val),
+                "Product": safe(prod_val),
+                "Batch No": safe(batch_val),
+                "Test": safe(test_val),
+                "Status": readable_status
+            })
+
+        if not rows:
+            return pd.DataFrame(columns=["Date Sent", "Week", "Sample Type", "Product", "Batch No", "Test", "Status"])
+            
+        df = pd.DataFrame(rows)
+        
+        # Group by common fields to aggregate Tests
+        # We aggregate Test and Status with comma separation
+        group_keys = ["Date Sent", "Week", "Sample Type", "Product", "Batch No"]
+        
+        # Helper to join unique values
+        def join_unique(series):
+            unique_vals = sorted({str(s) for s in series if s})
+            return ", ".join(unique_vals)
+
+        try:
+            df = df.groupby(group_keys, as_index=False).agg({
+                "Test": join_unique,
+                "Status": join_unique
+            })
+        except Exception as e:
+            print(f"Grouping failed: {e}")
+            # Fallback to original if grouping fails (unlikely)
+            pass
+
+        # Sort by Date Sent desc
+        try:
+             df["_dt"] = pd.to_datetime(df["Date Sent"], errors='coerce')
+             df = df.sort_values(by="_dt", ascending=False).drop(columns=["_dt"])
+        except:
+             pass
+             
+        return df
+
+    def update_view(self):
+        df = self._build_outside_df()
+        self.model.setDataFrame(df)
+        self.view.resizeColumnsToContents()
+        
+        # Apply Delegate to "Status" column
+        # Find index of "Status"
+        cols = df.columns.tolist()
+        if "Status" in cols:
+            idx = cols.index("Status")
+            self.view.setItemDelegateForColumn(idx, StatusDelegate(self.view))
+
+
+    def export_excel(self):
+        df = self.model._df
+        if df.empty:
+            QMessageBox.information(self, "No data", "No outside lab data to export.")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Outside Lab List",
+            "",
+            "Excel Files (*.xlsx)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".xlsx"):
+            path += ".xlsx"
+        try:
+            df.to_excel(path, index=False)
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to export:\n{e}")
+        else:
+            QMessageBox.information(self, "Export complete", f"Saved to:\n{path}")
+
+
 # ---- Main window ------------------------------------------------------
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -3623,21 +4012,63 @@ class MainWindow(QMainWindow):
 
         load_shift_state()
 
-        tabs = QTabWidget()
+        central_widget = QWidget()
+
+        self.setCentralWidget(central_widget)
+        
+        main_layout = QHBoxLayout(central_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        # Sidebar
+        self.sidebar = QListWidget()
+        self.sidebar.setFixedWidth(240)
+        self.sidebar.setFrameShape(QListWidget.Shape.NoFrame)
+        self.sidebar.setObjectName("Sidebar")
+        self.sidebar.viewport().setAutoFillBackground(False)
+        
+        # Add Navigation Items
+        nav_items = [
+            ("  📊  ", "Planning Dashboard"),
+            ("  📦  ", "Kitting"),
+            ("  🔢  ", "Allocation Matrix"),
+            ("  🔬  ", "Outside Lab"),
+            ("  📅  ", "Analyst Availability"),
+            ("  📈  ", "Analytics")
+        ]
+        
+        for icon, text in nav_items:
+            item = QListWidgetItem(f"{icon}{text}")
+            item.setSizeHint(QSize(0, 50)) # Taller comfortable rows
+            self.sidebar.addItem(item)
+            
+        main_layout.addWidget(self.sidebar)
+
+        # Content Area
+        self.content_stack = QStackedWidget()
+        self.content_stack.setObjectName("ContentStack")
+        main_layout.addWidget(self.content_stack)
+
+        # Initialize Tabs (Pages)
         self.planner_tab = PlannerTab()
         self.kitting_tab = KittingTab()
         self.alloc_matrix_tab = AllocationMatrixTab(self.planner_tab, self.kitting_tab)
+        self.outside_lab_tab = OutsideLabTab(self.planner_tab)
         self.availability_tab = AvailabilityTab()
-        self.kitting_tab = KittingTab()
         self.analytics_tab = AnalyticsTab(self.planner_tab)
 
-        tabs.addTab(self.planner_tab, "Planning dashboard")
-        tabs.addTab(self.kitting_tab, "Kitting")
-        tabs.addTab(self.alloc_matrix_tab, "Allocation matrix")
-        tabs.addTab(self.availability_tab, "Analyst availability")
-        tabs.addTab(self.analytics_tab, "Analytics")
-
-        self.setCentralWidget(tabs)
+        self.content_stack.addWidget(self.planner_tab)
+        self.content_stack.addWidget(self.kitting_tab)
+        self.content_stack.addWidget(self.alloc_matrix_tab)
+        self.content_stack.addWidget(self.outside_lab_tab)
+        self.content_stack.addWidget(self.availability_tab)
+        self.content_stack.addWidget(self.analytics_tab)
+        
+        # Connect Sidebar
+        self.sidebar.currentRowChanged.connect(self.content_stack.setCurrentIndex)
+        
+        # Set default
+        self.sidebar.setCurrentRow(0)
 
     def closeEvent(self, event):
         self.planner_tab.save_state()
@@ -3653,142 +4084,144 @@ def main():
     app.setFont(font)
     
     app.setStyleSheet("""
-        /* Global Application Styles */
+        /* Global Reset */
         QWidget {
             font-family: "Segoe UI", sans-serif;
-            color: #2d3436;
+            color: #334155; /* Slate-700 */
         }
         
-        QMainWindow, QDialog {
-            background-color: #f8f9fa; /* Light grey/white background */
+        QMainWindow {
+            background-color: #f1f5f9; /* Slate-100 */
         }
 
-        /* Tabs */
-        QTabWidget::pane {
-            border: 1px solid #dfe6e9;
-            background: white;
-            border-radius: 6px;
-            top: -1px; 
+        /* Sidebar Styling */
+        QListWidget#Sidebar {
+            background-color: #1e293b; /* Slate-800 */
+            border: none;
+            outline: none;
+            padding-top: 20px;
         }
-        QTabBar::tab {
-            background: #e9ecef;
-            color: #636e72;
-            border: 1px solid #dfe6e9;
-            border-bottom: none;
-            padding: 8px 20px;
-            margin-right: 2px;
-            border-top-left-radius: 6px;
-            border-top-right-radius: 6px;
+        QListWidget#Sidebar::item {
+            color: #e2e8f0; /* Slate-200 */
+            border-radius: 8px;
+            margin: 4px 12px;
+            padding: 12px;
+            font-size: 14px;
             font-weight: 600;
         }
-        QTabBar::tab:selected {
-            background: white;
-            color: #2d3436;
-            border-bottom: 1px solid white; /* Blend with pane */
+        QListWidget#Sidebar::item:hover {
+            background-color: #334155; /* Slate-700 */
         }
-        QTabBar::tab:hover {
-            background: #f1f3f5;
+        QListWidget#Sidebar::item:selected {
+            background-color: #6366f1; /* Indigo-500 */
+            color: white;
         }
-
-        /* Buttons */
-        QPushButton {
-            background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #3b82f6, stop:1 #2563eb);
-            color: #ffffff;
-            border-radius: 8px;
-            padding: 6px 14px;
-            border: none;
-            font-weight: 700;
-        }
-        QPushButton:hover {
-            background: #1e40af;
-        }
-        QPushButton:pressed {
-            background-color: #1e3a8a;
-        }
-        
-        /* Input Fields */
-        QLineEdit, QComboBox, QDateEdit, QSpinBox {
-            background-color: white;
-            border: 1px solid #dfe6e9;
-            border-radius: 5px;
-            padding: 4px 8px;
-            color: #2d3436;
-        }
-        QLineEdit:focus, QComboBox:focus {
-            border: 1px solid #6c5ce7; /* Modern purple/blue focus */
-        }
-
-        /* Tables */
-        QTableView {
-            background-color: white;
-            border: 1px solid #dfe6e9;
-            border-radius: 4px;
-            gridline-color: #f1f2f6;
-            selection-background-color: #a29bfe; /* Soft purple selection */
-            selection-color: white;
-        }
-        QHeaderView::section {
-            background-color: #f8f9fa;
-            border: none;
-            border-bottom: 2px solid #dfe6e9;
-            padding: 6px;
-            font-weight: bold;
-            color: #636e72;
-        }
-        
-        /* Calendar Widget Specifics */
-        QCalendarWidget QWidget#qt_calendar_navigationbar {
-            background-color: #f8f9fa;
-            border-bottom: 1px solid #dfe6e9;
-        }
-        QCalendarWidget QToolButton {
-            color: #2d3436;
-            background-color: transparent;
-            border: none;
-            border-radius: 4px;
-            padding: 4px;
-        }
-        QCalendarWidget QToolButton:hover {
-            background-color: #dfe6e9;
-        }
-        QCalendarWidget QToolButton::menu-indicator {
-            image: none;
-        }
-        QCalendarWidget QSpinBox {
-            background-color: white;
-            color: #2d3436;
-        }
-        QCalendarWidget QAbstractItemView:enabled {
-            background-color: white;
-            color: #2d3436;
-            selection-background-color: #6c5ce7;
-            selection-color: white;
+        QListWidget#Sidebar:focus {
             outline: none;
         }
 
-        /* Scrollbars */
+        /* Content Area */
+        QStackedWidget#ContentStack {
+            background-color: #f1f5f9;
+        }
+
+        /* Cards / Containers (White Box with Shadow feel) */
+        /* Note: We can't apply shadow via CSS easily in Qt, using border/bg instead */
+        QTabWidget::pane {
+            border: 1px solid #e2e8f0;
+            background: white;
+            border-radius: 8px;
+            top: -1px;
+        }
+        
+        /* Modern Buttons (Indigo/Purple Theme) */
+        QPushButton {
+            background-color: #6366f1; /* Indigo-500 */
+            color: white;
+            border: none;
+            border-radius: 6px;
+            padding: 6px 12px; /* Reduced horizontal padding */
+            min-height: 24px;
+            font-weight: 600;
+            font-size: 13px;
+        }
+        QPushButton:hover {
+            background-color: #4f46e5; /* Indigo-600 */
+        }
+        QPushButton:pressed {
+            background-color: #4338ca; /* Indigo-700 */
+        }
+        QPushButton:disabled {
+            background-color: #cbd5e1;
+            color: #94a3b8;
+        }
+
+        /* Form Inputs */
+        QLineEdit, QComboBox, QDateEdit, QSpinBox {
+            background-color: white;
+            border: 1px solid #cbd5e1; /* Slate-300 */
+            border-radius: 6px;
+            padding: 6px 10px;
+            color: #1e293b;
+            selection-background-color: #6366f1;
+        }
+        QLineEdit:focus, QComboBox:focus {
+            border: 1px solid #6366f1;
+        }
+
+        /* Tables (Clean & Spacious) */
+        QTableView {
+            background-color: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            gridline-color: #f1f5f9;
+            selection-background-color: #e0e7ff; /* Indigo-100 */
+            selection-color: #1e293b; /* Text keeps dark */
+            outline: none;
+        }
+        QHeaderView::section {
+            background-color: #f8fafc; /* Slate-50 */
+            border: none;
+            border-bottom: 2px solid #e2e8f0;
+            padding: 8px;
+            color: #64748b; /* Slate-500 */
+            font-weight: 700;
+            text-transform: uppercase;
+            font-size: 11px;
+            letter-spacing: 0.5px;
+        }
+        QTableView::item {
+            padding: 4px;
+        }
+        
+        /* Scrollbars (Subtle) */
         QScrollBar:vertical {
             border: none;
-            background: #f1f2f6;
-            width: 10px;
-            border-radius: 5px;
+            background: #f1f5f9;
+            width: 8px;
+            border-radius: 4px;
         }
         QScrollBar::handle:vertical {
-            background: #b2bec3;
-            border-radius: 5px;
+            background: #cbd5e1;
+            border-radius: 4px;
         }
         QScrollBar::handle:vertical:hover {
-            background: #636e72;
+            background: #94a3b8;
         }
         QScrollBar:horizontal {
             border: none;
-            background: #f1f2f6;
-            height: 10px;
-            border-radius: 5px;
+            background: #f1f5f9;
+            height: 8px;
+            border-radius: 4px;
         }
         QScrollBar::handle:horizontal {
-            background: #b2bec3;
-            border-radius: 5px;
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+
+        /* Calendar */
+        QCalendarWidget QWidget {
+             alternate-background-color: #f8fafc;
         }
     """)
     win = MainWindow()
