@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QDateEdit, QLabel, QComboBox, QToolButton, QCalendarWidget,
     QWidgetAction, QCheckBox, QScrollArea, QTableWidget, QTableWidgetItem,
     QAbstractItemView, QListWidget, QListWidgetItem, QStackedWidget,
-    QStyledItemDelegate
+    QStyledItemDelegate, QInputDialog
 )
 from PyQt6.QtCore import (
     Qt, QAbstractTableModel, QModelIndex, QVariant, QSortFilterProxyModel,
@@ -266,6 +266,7 @@ class DataFrameModel(QAbstractTableModel):
         self._alloc: dict[tuple[int, int], dict] = {}
         self.test_columns: set[int] = set()
         self._ensure_status_column()
+        self._ensure_events_column()
         self.detect_test_columns()
 
     def detect_test_columns(self):
@@ -331,12 +332,12 @@ class DataFrameModel(QAbstractTableModel):
 
             return format_display_value(value)
 
-        # Row-level background colour
+        # Row-level background colour - APPLIED TO ENTIRE ROW
         if role == Qt.ItemDataRole.BackgroundRole:
             if status == "under analysis":
-                return QBrush(QColor("#FFFF00"))
+                return QBrush(QColor("#fef3c7")) # Light Yellow (Shift L)
             elif status == "completed":
-                return QBrush(QColor("#18E840"))
+                return QBrush(QColor("#bbf7d0")) # Light Green (Shift A)
 
         # Per-test foreground colour + fallback to row status
         if role == Qt.ItemDataRole.ForegroundRole:
@@ -349,49 +350,20 @@ class DataFrameModel(QAbstractTableModel):
                     return QBrush(QColor("#FF0000")) # RED for flagged
                 
                 st = info.get("status", "").lower()
-                if st == "allocated":
-                    return QBrush(QColor("#00B0F0"))
-                if st == "completed":
-                    return QBrush(QColor("#3D20D0"))
+                
+                # Blue for Under Analysis / Outside Analysis
+                if st in ["allocated", "outside_sent", "outside_under_analysis"]:
+                     return QBrush(QColor("#0000FF")) # Blue
+                
+                # Green for Completed
+                if st in ["completed", "outside_completed"]:
+                    return QBrush(QColor("#008000")) # Green
 
             if not info:
                 if status == "allocated":
-                    return QBrush(QColor("#00B0F0"))
+                    return QBrush(QColor("#0000FF"))
                 elif status == "completed":
-                    return QBrush(QColor("#3D20D0"))
-
-            if info:
-                # Flagged (OOS/OOT/DEV) check
-                if info.get("flag"):
-                    return QBrush(QColor("#fff1f2")) # Rose-50 (Extremely Subtle)
-                
-                st = info.get("status", "").lower()
-                if st == "allocated":
-                    return QBrush(QColor("#f0f9ff")) # Sky-50
-                if st == "completed":
-                    # Very subtle green
-                    return QBrush(QColor("#f0fdf4")) # Green-50
-                # Outside Lab Colors
-                if st == "outside_sent":
-                    return QBrush(QColor("#fff7ed")) # Orange-50
-                if st == "outside_under_analysis":
-                    return QBrush(QColor("#fffff0")) # Ivory (Very subtle yellow)
-                if st == "outside_completed":
-                    return QBrush(QColor("#f0fdf4")) # Green-50
-
-        if role == Qt.ItemDataRole.ForegroundRole:
-             # Match foreground text colors (Darker for readability against light bg)
-            key = (row, col)
-            info = self._alloc.get(key)
-            if info:
-                 if info.get("flag"): return QBrush(QColor("#881337")) # Rose-900
-                 
-                 st = info.get("status", "").lower()
-                 if st == "allocated": return QBrush(QColor("#0c4a6e")) # Sky-900
-                 if st == "completed": return QBrush(QColor("#14532d")) # Green-900
-                 if st == "outside_sent": return QBrush(QColor("#7c2d12")) # Orange-900
-                 if st == "outside_under_analysis": return QBrush(QColor("#713f12")) # Yellow-900
-                 if st == "outside_completed": return QBrush(QColor("#14532d"))
+                    return QBrush(QColor("#008000"))
 
 
 
@@ -553,7 +525,7 @@ class DataFrameModel(QAbstractTableModel):
                 all_completed = False
             else:
                 has_allocation = True
-                if info.get("status") != "completed":
+                if info.get("status") not in ["completed", "outside_completed"]:
                     all_completed = False
 
         if not any_test_found:
@@ -566,6 +538,17 @@ class DataFrameModel(QAbstractTableModel):
             return "row_under"
             
         return "no_alloc"
+
+    def row_has_flags(self, row: int) -> bool:
+        """Check if any test column in this row has a flagged status."""
+        if not self.test_columns:
+            return False
+            
+        for col in self.test_columns:
+            info = self._alloc.get((row, col))
+            if info and info.get("flag"):
+                return True
+        return False
 
     def _update_row_status(self, row: int):
         if self._df is None or self._df.empty:
@@ -631,8 +614,22 @@ class DataFrameModel(QAbstractTableModel):
         self._alloc.clear()
         self._ensure_status_column()
         self._ensure_release_column() # Ensure "Released on" exists
+        self._ensure_events_column()
         self.detect_test_columns()
         self.endResetModel()
+
+    def _ensure_events_column(self):
+        if self._df is None or self._df.empty:
+            return
+        
+        # Check if exists
+        cols_lc = {str(c).strip().lower(): c for c in self._df.columns}
+        if "events" not in cols_lc:
+            # Insert at end?
+            self._df["Events"] = ""
+        else:
+            # Maybe rename to standard case "Events" if needed?
+            pass
 
     def _ensure_release_column(self):
         # Check for Released on / Completed on
@@ -737,12 +734,38 @@ class DataFrameModel(QAbstractTableModel):
 
         rows = [r for r, _ in cells]
         cols = [c for _, c in cells]
+        
+        # Update Events column for these rows
+        self._update_events_column_for_rows(rows)
+
         top_left = self.index(min(rows), min(cols))
         bottom_right = self.index(max(rows), max(cols))
         self.dataChanged.emit(top_left, bottom_right, [
             Qt.ItemDataRole.ForegroundRole,
             Qt.ItemDataRole.ToolTipRole
         ])
+
+    def _update_events_column_for_rows(self, rows):
+        """Update the 'Events' column to reflect flags in the row."""
+        if self._df is None or "Events" not in self._df.columns:
+            return
+            
+        evt_col_idx = self._df.columns.get_loc("Events")
+        
+        for r in set(rows):
+            flags = set()
+            # Scan test columns for this row
+            for col in self.test_columns:
+                info = self._alloc.get((r, col))
+                if info and info.get("flag"):
+                    flags.add(info["flag"])
+            
+            val = ",".join(sorted(flags)) if flags else ""
+            self._df.iat[r, evt_col_idx] = val
+            
+            # Emit change for that cell
+            idx = self.index(r, evt_col_idx)
+            self.dataChanged.emit(idx, idx, [Qt.ItemDataRole.DisplayRole])
 
     def allocate_next_stage(self, cells, stage_type, analyst, date_str):
         """
@@ -1071,6 +1094,13 @@ class MultiFilterProxyModel(QSortFilterProxyModel):
             self.column_value_sets[column] = {str(v).strip().lower() for v in allowed_values}
         self.invalidateFilter()
 
+        if allowed_values is None:
+            if column in self.column_value_sets:
+                del self.column_value_sets[column]
+        else:
+            self.column_value_sets[column] = {str(v).strip().lower() for v in allowed_values}
+        self.invalidateFilter()
+
     def filterAcceptsRow(self, source_row, source_parent):
         model = self.sourceModel()
         if model is None:
@@ -1376,6 +1406,8 @@ class ChangeReviewDialog(QDialog):
         return approved
 
 
+
+
 # ---- Planner Tab (main dashboard) -------------------------------------
 class PlannerTab(QWidget):
     def __init__(self, parent=None):
@@ -1402,6 +1434,12 @@ class PlannerTab(QWidget):
         btn_layout.addWidget(self.import_btn)
         btn_layout.addWidget(self.reset_btn)
         btn_layout.addWidget(self.reload_btn)
+
+        self.count_lbl = QLabel("Showing 0 rows")
+        self.count_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        self.count_lbl.setStyleSheet("color: #2563eb;") # Blue for visibility
+        btn_layout.addWidget(self.count_lbl)
+        
         btn_layout.addStretch(1)
         main_layout.addLayout(btn_layout)
 
@@ -1456,6 +1494,20 @@ class PlannerTab(QWidget):
         self.import_btn.clicked.connect(self.import_file)
         self.reset_btn.clicked.connect(self.reset_session)
         self.reload_btn.clicked.connect(self.reload_data)
+
+        # Count Listener
+        def update_count():
+            c = self.proxy_model.rowCount()
+            self.count_lbl.setText(f"Showing {c} rows")
+        
+        # Update count when model changes layout or filters
+        self.proxy_model.layoutChanged.connect(update_count)
+        self.proxy_model.modelReset.connect(update_count)
+        self.proxy_model.rowsInserted.connect(lambda *a: update_count())
+        self.proxy_model.rowsRemoved.connect(lambda *a: update_count())
+        
+        # Initial count update (call after load_state usually)
+        update_count()
 
         self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self.open_context_menu)
@@ -1573,7 +1625,8 @@ class PlannerTab(QWidget):
             "product", "product name", "product_name",
             "batch no", "batch number", "sfg batch no",
             "status",
-            "tests", "test"
+            "tests", "test",
+            "events"
         }
         return name in filterables
 
@@ -1870,6 +1923,17 @@ class PlannerTab(QWidget):
             QMessageBox.StandardButton.No
         )
         if reply == QMessageBox.StandardButton.Yes:
+            # Password Protection
+            pwd, ok = QInputDialog.getText(
+                self, "Admin Required", "Enter Admin Password:", 
+                QLineEdit.EchoMode.Password
+            )
+            if not ok:
+                return
+            if pwd != "1234":
+                QMessageBox.critical(self, "Access Denied", "Incorrect password.")
+                return
+
             self.base_model.setDataFrame(pd.DataFrame())
             self.base_model._alloc.clear()
             self._build_filter_row()

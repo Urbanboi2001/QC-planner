@@ -1,0 +1,1 @@
+python -m PyInstaller --noconfirm --onedir --windowed --name "QC_Planner" --add-data "config.ini;." --add-data "columns.txt;." --add-data "allocation.pdf;." --add-data "kitting.pdf;." --hidden-import "openpyxl" --hidden-import "pandas" qc_alloc_club_productstrength.py

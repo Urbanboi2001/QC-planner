@@ -1,0 +1,7 @@
+#.gitignore
+__pycache__/
+*.pyc
+build/
+dist/
+perf_data_*.xlsx
+*.spec
