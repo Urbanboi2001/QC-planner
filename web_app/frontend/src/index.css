@@ -1,6 +1,6 @@
 /* Global styles */
 :root {
-    font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+    font-family: "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     line-height: 1.5;
     font-weight: 400;
 
@@ -14,4 +14,6 @@ body {
     margin: 0;
     min-width: 320px;
     min-height: 100vh;
+    background-color: #f8f9ff;
+    color: #0d1c2f;
 }

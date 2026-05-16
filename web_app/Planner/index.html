@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>HPLC Status Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js"></script>
+    <style>
+        :root{
+            --bg:#071427;
+            --panel:#081b32;
+            --panel2:#0a2340;
+            --line:#1b3a5a;
+            --text:#e7eef9;
+            --muted:#9bb0c6;
+            --muted2:#6f88a4;
+            --blue:#2563eb;
+            --green:#16a34a;
+            --amber:#d97706;
+            --cyan:#0891b2;
+            --red:#dc2626;
+            --purple:#7c3aed;
+        }
+        body {
+            user-select: none;
+            -webkit-user-select: none;
+            background: radial-gradient(1200px 600px at 50% -200px, rgba(58, 110, 170, 0.25), transparent 55%),
+                        linear-gradient(180deg, #050b15 0%, var(--bg) 18%, #050b15 100%);
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: var(--text);
+        }
+        .queue-item { cursor: grab; }
+        .queue-item:active { cursor: grabbing; }
+        .drag-ghost { opacity: 0.45; background-color: rgba(9, 30, 57, 0.9) !important; }
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #050b15; }
+        ::-webkit-scrollbar-thumb { background: #203b58; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #2a5076; }
+        table { border-collapse: separate; border-spacing: 0; }
+        th { position: sticky; top: 0; z-index: 10; box-shadow: 0 1px 0 rgba(27,58,90,0.9); }
+        .drop-active { background-color: rgba(30, 64, 175, 0.18) !important; border: 2px dashed rgba(59, 130, 246, 0.55) !important; }
+        .flight-text { text-shadow: none; }
+        #queue-panel { transition: width 0.3s ease, opacity 0.3s ease; overflow: hidden; }
+        #queue-panel.hidden-panel { width: 0 !important; opacity: 0; pointer-events: none; }
+        #instruments-wrapper { transition: width 0.3s ease; }
+    </style>
+</head>
+<body class="h-screen flex flex-col">
+    <header class="p-2 flex justify-between items-center z-20 border-b" style="background: linear-gradient(180deg, var(--panel2), #061325); border-color: var(--line);">
+        <div class="flex items-center gap-3">
+            <div class="w-8 h-8 rounded flex items-center justify-center font-bold text-lg" style="background: rgba(37,99,235,0.3); color: #93c5fd; border: 1px solid rgba(96,165,250,0.4);">QC</div>
+            <h1 class="text-xl font-bold tracking-widest uppercase">HPLC Status Board</h1>
+        </div>
+        <div class="flex gap-4 items-center">
+            <div class="flex items-center gap-2 text-xs uppercase font-bold mr-4" style="color: var(--muted);">
+                <span>Zoom:</span>
+                <input type="range" id="zoom-slider" min="0.5" max="2" step="0.01" value="1" oninput="document.documentElement.style.fontSize = (this.value * 16) + 'px'" class="w-64">
+            </div>
+            <button id="toggle-queue-btn" onclick="toggleQueue()" class="px-3 py-1 rounded border transition-colors font-bold text-xs uppercase" style="background: rgba(124,58,237,0.25); border-color: rgba(167,139,250,0.4); color: #c4b5fd;">Hide Queue</button>
+            <button onclick="location.reload()" class="px-3 py-1 rounded transition-colors text-xs border uppercase font-bold" style="background: rgba(8,145,178,0.25); border-color: rgba(34,211,238,0.4); color: #67e8f9;">Refresh API</button>
+            <div id="status" class="flex items-center justify-center font-bold text-xs px-3 py-1 rounded border uppercase" style="background: rgba(10,35,64,0.85); border-color: var(--line); color: var(--muted);">Connecting...</div>
+            <button id="fs-btn" onclick="toggleFullscreen()" class="px-3 py-1 rounded border transition-colors font-bold text-xs uppercase" style="background: rgba(217,119,6,0.25); border-color: rgba(251,191,36,0.4); color: #fde68a;">Fullscreen</button>
+        </div>
+    </header>
+
+    <div class="flex flex-1 overflow-hidden relative">
+        <!-- Queue Panel -->
+        <div id="queue-panel" class="w-1/4 border-r flex flex-col z-10" style="background: var(--panel); border-color: var(--line);">
+            <div class="p-2 border-b font-bold flex items-center text-xs uppercase tracking-wider" style="background: rgba(6,19,37,0.65); border-color: var(--line); color: var(--muted);">
+                <span>Queue</span>
+                <input id="queue-filter" placeholder="Filter queue" oninput="applyQueueFilter(this.value)" style="margin-left:8px; background:#0b1a32; border:1px solid var(--line); border-radius:4px; padding:2px 6px; color:var(--text); font-size:10px;"/>
+                <span id="queue-count" class="px-2 py-0.5 ml-2 rounded-full text-[10px] font-bold" style="background: rgba(37,99,235,0.3); border: 1px solid rgba(96,165,250,0.4); color: #93c5fd;">0</span>
+            </div>
+            <div class="flex-1 overflow-y-auto p-2" style="background: var(--panel);">
+                <table class="w-full text-left text-xs border-collapse">
+                    <thead class="uppercase font-bold tracking-widest text-[10px]" style="background: rgba(6,19,37,0.65); color: var(--muted);">
+                        <tr>
+                            <th class="p-2 border" style="border-color: var(--line);">Test</th>
+                            <th class="p-2 border w-12 text-center" style="border-color: var(--line);">A</th>
+                            <th class="p-2 border w-12 text-center" style="border-color: var(--line);">Qty</th>
+                        </tr>
+                    </thead>
+                    <tbody id="queue-list">
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Instruments Table View -->
+        <div id="instruments-wrapper" class="flex-1 overflow-y-auto relative p-2" style="background: #050b15;">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="uppercase font-bold tracking-widest text-[10px]" style="background: rgba(6,19,37,0.75); color: var(--muted);">
+                    <tr>
+                        <th class="p-2 border w-16 text-center" style="border-color: var(--line);">Sys</th>
+                        <th class="p-2 border w-28 text-center whitespace-nowrap" style="border-color: var(--line);">Flush Due</th>
+                        <th class="p-2 border w-64" style="border-color: var(--line);">Product _ Test</th>
+                        <th class="p-2 border w-28" style="border-color: var(--line);">Analyst</th>
+                        <th class="p-2 border w-16 text-center" style="border-color: var(--line);">Shift</th>
+                        <th class="p-2 border w-28 text-center whitespace-nowrap" style="border-color: var(--line);">Prep Date</th>
+                        <th class="p-2 border w-28 text-center" style="border-color: var(--line);">Status</th>
+                        <th class="p-2 border w-36" style="border-color: var(--line);">Chromatographer</th>
+                        <th class="p-2 border w-40" style="border-color: var(--line);">Next Plan</th>
+                        <th class="p-2 border w-20 text-center" style="border-color: var(--line);">Event</th>
+                    </tr>
+                </thead>
+                <tbody id="instruments-tbody">
+                    <!-- Instruments will be injected here -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = (() => {
+            const urlParams = new URLSearchParams(window.location.search);
+            if (urlParams.has('host')) return `http://${urlParams.get('host')}:8000`;
+            if (window.location.protocol === 'file:') return `http://127.0.0.1:8000`;
+            return `${window.location.protocol}//${window.location.hostname}:8000`;
+        })();
+        let instruments = [];
+        let queueGroups = [];
+        let activeAllocations = [];
+        let shiftRows = [];
+        let chromatographerAssignments = {};
+        let nextPlanData = {};
+        let sortables = [];
+        let isDragging = false;
+        let queueHidden = false;
+        let queueFilter = '';
+
+        window.toggleQueue = function() {
+            queueHidden = !queueHidden;
+            const panel = document.getElementById('queue-panel');
+            const btn = document.getElementById('toggle-queue-btn');
+            if (queueHidden) {
+                panel.classList.add('hidden-panel');
+                btn.textContent = 'Show Queue';
+            } else {
+                panel.classList.remove('hidden-panel');
+                btn.textContent = 'Hide Queue';
+            }
+        };
+
+        function applyQueueFilter(val) {
+            queueFilter = (val || '').toLowerCase().trim();
+            render();
+        }
+
+        function formatDate(dateStr) {
+            if (!dateStr) return '';
+            const parts = dateStr.split('-');
+            if (parts.length === 3) {
+                return `${parts[2]}-${parts[1]}-${parts[0].substring(2)}`;
+            }
+            return dateStr;
+        }
+
+        async function fetchAPI(endpoint, options = {}) {
+            try {
+                const res = await fetch(`${API_BASE}${endpoint}`, options);
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                return await res.json();
+            } catch (e) {
+                document.getElementById('status').textContent = 'Offline';
+                document.getElementById('status').className = 'flex items-center justify-center font-bold text-sm bg-red-600 px-4 py-2 rounded text-white shadow-inner';
+                console.error(e);
+                return null;
+            }
+        }
+
+        async function loadData() {
+            const insts = await fetchAPI('/hplc/instruments');
+            const q = await fetchAPI('/hplc/queue');
+            const allocs = await fetchAPI('/hplc/active_allocations');
+            const shifts = await fetchAPI('/hplc/shifts');
+            const chromAssn = await fetchAPI('/hplc/chromatographer-assignments');
+            const npData = await fetchAPI('/hplc/next-plan');
+            
+            if (insts && q && allocs) {
+                instruments = insts;
+                activeAllocations = allocs;
+                shiftRows = shifts || [];
+                chromatographerAssignments = chromAssn || {};
+                nextPlanData = npData || {};
+                
+                // Group queue by Product_Test_Analyst
+                let groupedMap = {};
+                q.forEach(test => {
+                    let key = `${test.product_name}_${test.test_name}_${test.analyst}`;
+                    if (!groupedMap[key]) {
+                        groupedMap[key] = {
+                            key: key,
+                            product_name: test.product_name || 'Unknown Product',
+                            test_name: test.test_name || 'Unknown Test',
+                            analyst: test.analyst || 'Unassigned',
+                            preparation_date: test.planned_date || '',
+                            flag: test.flag,
+                            test_ids: []
+                        };
+                    }
+                    if (test.flag) groupedMap[key].flag = test.flag;
+                    groupedMap[key].test_ids.push(test.id);
+                });
+                queueGroups = Object.values(groupedMap);
+                
+                document.getElementById('status').textContent = 'Live';
+                document.getElementById('status').className = 'flex items-center justify-center font-bold text-sm bg-emerald-600 px-4 py-2 rounded text-white shadow-inner transition-colors';
+                
+                if (!isDragging) {
+                    render();
+                }
+            }
+        }
+
+        function render() {
+            // Build a quick lookup for shifts: (ANALYST|YYYY-MM-DD) -> shift_code
+            const shiftMap = new Map();
+            (shiftRows || []).forEach(s => {
+                const name = String(s.analyst_name || '').trim().toUpperCase();
+                const date = String(s.date || '').trim();
+                if (!name || !date) return;
+                shiftMap.set(`${name}|${date}`, String(s.shift_code || '').trim().toUpperCase());
+            });
+
+            const isAvailableShiftCode = (code) => {
+                const c = String(code || '').trim().toUpperCase();
+                return !!c && !['L', 'OFF', 'WO', 'PL', 'SL', 'CL', 'X'].includes(c);
+            };
+
+            const getChromatographersForDate = (date) => {
+                const d = String(date || '').trim();
+                if (!d) return [];
+                const set = new Set();
+                (shiftRows || []).forEach(s => {
+                    if (String(s.date || '').trim() !== d) return;
+                    const role = String(s.role || '').trim().toLowerCase();
+                    if (!role.includes('chromatographer') && !role.includes('chromatography')) return;
+                    if (!isAvailableShiftCode(s.shift_code)) return;
+                    const name = String(s.analyst_name || '').trim();
+                    if (name) set.add(name);
+                });
+                return Array.from(set).sort();
+            };
+
+            // New rule: ignore shift availability; list chromatographers appearing on the latest date
+            const getChromatographersLatestDay = () => {
+                const rows = (shiftRows || []).filter(s => {
+                    const role = String(s.role || '').trim().toLowerCase();
+                    return role.includes('chromatographer') || role.includes('chromatography');
+                });
+                if (rows.length === 0) return [];
+
+                // Dates are stored as 'YYYY-MM-DD', lexicographic max works
+                let latest = '';
+                rows.forEach(s => {
+                    const d = String(s.date || '').trim();
+                    if (d && d > latest) latest = d;
+                });
+                if (!latest) return [];
+
+                const set = new Set();
+                rows.forEach(s => {
+                    const d = String(s.date || '').trim();
+                    if (d !== latest) return;
+                    const name = String(s.analyst_name || '').trim();
+                    if (name) set.add(name);
+                });
+                return Array.from(set).sort();
+            };
+
+            // Render Grouped Queue (with filtering)
+            const qList = document.getElementById('queue-list');
+            const filteredQueue = queueGroups.filter(group => {
+                if (!queueFilter) return true;
+                const hay = `${group.product_name} ${group.test_name} ${group.analyst} ${group.preparation_date}`.toLowerCase();
+                return hay.includes(queueFilter);
+            });
+            qList.innerHTML = filteredQueue.map(group => `
+                <tr class="queue-item transition-colors cursor-grab hover:bg-white/5" data-test-ids="${group.test_ids.join(',')}" style="border-left: 3px solid ${group.flag ? '#dc2626' : '#2563eb'};">
+                    <td class="p-2 border" style="border-color: var(--line);">
+                        <div class="font-semibold text-[11px] truncate" style="color: var(--text);">${group.product_name} _ ${group.test_name}</div>
+                        <div class="text-[9px] mt-0.5 whitespace-nowrap" style="color: var(--muted2);">${formatDate(group.preparation_date)}</div>
+                    </td>
+                    <td class="p-2 border text-center font-bold text-[10px] uppercase whitespace-nowrap" style="border-color: var(--line); color: #93c5fd;">${group.analyst}</td>
+                    <td class="p-2 border text-center" style="border-color: var(--line);">
+                        <span class="text-[9px] px-1.5 py-0.5 rounded font-bold border" style="background: rgba(37,99,235,0.25); border-color: rgba(96,165,250,0.4); color: #93c5fd;">${group.test_ids.length}</span>
+                    </td>
+                </tr>
+            `).join('');
+            document.getElementById('queue-count').textContent = filteredQueue.length;
+
+            // Render Instruments Table
+            const tbody = document.getElementById('instruments-tbody');
+            tbody.innerHTML = instruments.map(inst => {
+                let isBlocked = false;
+                if (inst.flushing_due_date) {
+                    let due = new Date(inst.flushing_due_date);
+                    let cutoff = new Date(due);
+                    cutoff.setDate(cutoff.getDate() + 3); // Thursday is 3 days after Monday
+                    let today = new Date();
+                    today.setHours(0,0,0,0);
+                    cutoff.setHours(0,0,0,0);
+                    isBlocked = today > cutoff;
+                }
+
+                const instAllocs = activeAllocations.filter(a => a.hplc_id === inst.id);
+                const hasAllocs = instAllocs.length > 0;
+                const anyRunning = instAllocs.some(a => a.status === 'Running');
+                const anyAllocated = instAllocs.some(a => a.status === 'Allocated');
+                const anyReporting = instAllocs.some(a => a.status === 'Reporting Parked' || a.status === 'Completed');
+                
+                // Group display by Product_Test_Analyst_PlannedDate for a readable stack in the cell
+                const displayGroupsMap = {};
+                instAllocs.forEach(a => {
+                    const key = `${a.product_name || ''}__${a.test_name || ''}__${a.analyst || ''}__${a.planned_date || ''}`;
+                    if (!displayGroupsMap[key]) {
+                        const analystName = String(a.analyst || '-').trim();
+                        const planned = String(a.planned_date || '').trim();
+                        const shiftKey = `${analystName.toUpperCase()}|${planned}`;
+                        const shiftCode = shiftMap.get(shiftKey) || '';
+
+                        displayGroupsMap[key] = {
+                            product_name: a.product_name || 'Unknown Product',
+                            test_name: a.test_name || 'Unknown Test',
+                            analyst: analystName || '-',
+                            planned_date: a.planned_date || '',
+                            shift_code: shiftCode || '-',
+                            count: 0,
+                            alloc_ids: [],
+                            flags: new Set()
+                        };
+                    }
+                    displayGroupsMap[key].count += 1;
+                    if (a.id) displayGroupsMap[key].alloc_ids.push(a.id);
+                    if (a.flag) displayGroupsMap[key].flags.add(a.flag);
+                });
+                const displayGroups = Object.values(displayGroupsMap);
+                const primaryPlanned = displayGroups.length === 1 ? displayGroups[0].planned_date : (displayGroups[0]?.planned_date || '');
+                const availableChroms = getChromatographersLatestDay();
+                const savedChrom = (chromatographerAssignments && chromatographerAssignments[inst.id] && chromatographerAssignments[inst.id].name)
+                    ? String(chromatographerAssignments[inst.id].name)
+                    : '';
+                
+                let statusBadge = '';
+                if (hasAllocs) {
+                    if (anyAllocated && !anyRunning && !anyReporting) {
+                        if (isBlocked) {
+                            statusBadge = `<button disabled class="text-[10px] uppercase font-bold px-2 py-1 rounded shadow w-full cursor-not-allowed" style="background: rgba(127,29,29,0.35); border: 1px solid rgba(248,113,113,0.5); color: #fca5a5;">Blocked</button>`;
+                        } else {
+                        statusBadge = `<button onclick="updateInstrumentStatus(${inst.id}, 'Running')" class="text-[10px] uppercase font-bold px-2 py-1 rounded w-full border transition-colors hover:opacity-80" style="background: rgba(37,99,235,0.3); border-color: rgba(96,165,250,0.55); color: #93c5fd;">Start Analysis</button>`;
+                        }
+                    } else if (anyRunning) {
+                        statusBadge = `
+                            <div class="flex flex-col gap-1">
+                            <span class="inline-flex items-center gap-1.5 text-[10px] uppercase font-bold px-2 py-0.5 rounded w-full justify-center border" style="background: rgba(20,83,45,0.75); border-color: rgba(34,197,94,0.45); color: #dcfce7;">
+                                <span class="flex w-1.5 h-1.5 rounded-full animate-pulse" style="background:#22c55e;"></span>
+                                Running
+                            </span>
+                            <button onclick="updateInstrumentStatus(${inst.id}, 'Reporting Parked')" class="text-[9px] uppercase font-bold px-1 py-0.5 rounded w-full border transition-colors hover:opacity-80" style="background: rgba(217,119,6,0.3); border-color: rgba(251,191,36,0.5); color: #fde68a;">Complete</button>
+                            </div>
+                        `;
+                    } else if (anyReporting) {
+                    statusBadge = `<span class="text-[10px] uppercase font-bold px-2 py-1 rounded w-full block text-center border" style="background: rgba(8,145,178,0.25); border-color: rgba(34,211,238,0.45); color: #67e8f9;">Reporting</span>`;
+                    }
+                }
+
+                let flagDisplay = '-';
+                const allFlags = new Set();
+                instAllocs.forEach(a => { if (a.flag) allFlags.add(a.flag); });
+                if (allFlags.size > 0) {
+                    flagDisplay = `<span class="font-bold text-[10px] uppercase tracking-wider px-1 py-0.5 rounded border" style="background: rgba(127,29,29,0.22); border-color: rgba(248,113,113,0.35); color: #fecaca;">${Array.from(allFlags).join(', ')}</span>`;
+                }
+
+                const instStatusColor = anyRunning ? 'rgba(34,197,94,0.25)' : anyReporting ? 'rgba(8,145,178,0.2)' : hasAllocs ? 'rgba(37,99,235,0.15)' : 'transparent';
+
+                return `
+                    <tr class="transition-colors h-10 hover:bg-white/5" data-inst-id="${inst.id}">
+                        <td class="p-2 align-middle font-bold border w-16 text-center" style="border-color: var(--line); color: var(--text); background: ${instStatusColor};">
+                            <div class="text-[10px] font-bold tracking-wider">${inst.name.toUpperCase()}</div>
+                        </td>
+                        <td class="p-2 align-middle border text-center relative group w-28" style="border-color: var(--line);">
+                            <div class="text-[10px] font-mono whitespace-nowrap" style="color: ${isBlocked ? '#fecaca' : 'var(--muted)'}; background: ${isBlocked ? 'rgba(127,29,29,0.25)' : 'transparent'}; border-radius: 4px; padding: ${isBlocked ? '0 4px' : '0'};">
+                                ${inst.flushing_due_date ? formatDate(inst.flushing_due_date) : 'N/A'}
+                            </div>
+                            <div class="hidden group-hover:flex absolute inset-0 items-center justify-center" style="background: rgba(6,19,37,0.9);">
+                                <button onclick="refreshFlushDate(${inst.id})" class="text-[9px] px-2 py-1 rounded transition-colors font-bold uppercase border hover:opacity-80" style="background: rgba(217,119,6,0.3); border-color: rgba(251,191,36,0.5); color: #fde68a;">Complete</button>
+                            </div>
+                        </td>
+                        <td class="p-2 align-middle sortable-target border" style="border-color: var(--line);" data-inst-id="${inst.id}" data-blocked="${isBlocked}">
+                            ${hasAllocs ? `
+                                <div class="flex flex-col gap-1">
+                                    ${displayGroups.slice(0, 4).map(g => `
+                                        <div class="flex items-center justify-between gap-2 whitespace-nowrap group">
+                                            <div class="min-w-0 font-semibold text-[11px] truncate" style="color: var(--text);">
+                                                ${g.product_name} _ ${g.test_name}
+                                            </div>
+                                            <div class="shrink-0 flex items-center gap-1">
+                                                <span class="text-[9px] px-1.5 py-0.5 rounded font-bold border" style="background: rgba(37,99,235,0.25); border-color: rgba(96,165,250,0.4); color: #93c5fd;">${g.count}</span>
+                                                <button
+                                                    onclick="unallocateGroup('${(g.alloc_ids || []).join(',')}')"
+                                                    class="hidden group-hover:inline-flex items-center justify-center w-5 h-5 rounded border hover:bg-white/10"
+                                                    style="border-color: var(--line); color: var(--muted);"
+                                                    title="Move back to queue"
+                                                >↩</button>
+                                            </div>
+                                        </div>
+                                    `).join('')}
+                                    ${displayGroups.length > 4 ? `<div class="text-[9px] text-neutral-500 uppercase whitespace-nowrap">+${displayGroups.length - 4} more group(s)</div>` : ``}
+                                </div>
+                            ` : `
+                                <div class="text-[10px] uppercase tracking-widest flex items-center h-full" style="color: rgba(148,163,184,0.4);">Empty</div>
+                            `}
+                        </td>
+                        <td class="p-2 align-middle font-bold uppercase text-[10px] w-28 border" style="border-color: var(--line); color: var(--text);">
+                            ${hasAllocs ? `
+                                <div class="flex flex-col gap-1">
+                                    ${displayGroups.slice(0, 4).map(g => `
+                                        <div class="truncate whitespace-nowrap text-left" style="color: var(--text);">${String(g.analyst || '-').toUpperCase()}</div>
+                                    `).join('')}
+                                    ${displayGroups.length > 4 ? `<div class="text-[9px] text-neutral-500 uppercase whitespace-nowrap">+${displayGroups.length - 4} more</div>` : ``}
+                                </div>
+                            ` : `
+                                <div class="truncate whitespace-nowrap" style="color: var(--muted2);">-</div>
+                            `}
+                        </td>
+                        <td class="p-2 align-middle font-bold uppercase text-[10px] w-16 text-center border" style="border-color: var(--line); color: var(--text);">
+                            ${hasAllocs ? `
+                                <div class="flex flex-col gap-1">
+                                    ${displayGroups.slice(0, 4).map(g => `
+                                        <div class="truncate whitespace-nowrap" style="color: var(--muted);">${String(g.shift_code || '-').toUpperCase()}</div>
+                                    `).join('')}
+                                    ${displayGroups.length > 4 ? `<div class="text-[9px] uppercase whitespace-nowrap" style="color: var(--muted2);">…</div>` : ``}
+                                </div>
+                            ` : `
+                                <div class="truncate whitespace-nowrap" style="color: var(--muted2);">-</div>
+                            `}
+                        </td>
+                        <td class="p-2 align-middle font-mono text-[10px] w-28 text-center border whitespace-nowrap" style="border-color: var(--line); color: var(--muted);">${hasAllocs ? formatDate(primaryPlanned) : '-'}</td>
+                        <td class="p-2 align-middle w-28 border" style="border-color: var(--line);">${hasAllocs ? `
+                                <div class="flex flex-col gap-1">
+                                    ${statusBadge}
+                                    ${anyReporting ? `<button onclick="completeReporting(${inst.id})" class="text-[9px] uppercase font-bold px-1 py-0.5 rounded border transition-colors hover:opacity-80" style="background: rgba(22,163,74,0.3); border-color: rgba(74,222,128,0.5); color: #86efac; margin-top: 4px;">Complete</button>` : ''}
+                                </div>
+                            ` : '-'}</td>
+                        <td class="p-2 align-middle w-36 border" style="border-color: var(--line);">
+                            ${hasAllocs ? `
+                                <select
+                                    onchange="setChromatographer(${inst.id}, this.value)"
+                                    class="w-full text-[10px] uppercase font-bold rounded px-1 py-1 border"
+                                    style="background: rgba(10,35,64,0.55); border-color: var(--line); color: var(--text);"
+                                >
+                                    <option value="" ${savedChrom ? '' : 'selected'} style="color:#0b1220;">Select</option>
+                                    ${availableChroms.map(name => `
+                                        <option value="${name}" ${savedChrom === name ? 'selected' : ''} style="color:#0b1220;">${name}</option>
+                                    `).join('')}
+                                </select>
+                            ` : `
+                                <div class="truncate whitespace-nowrap" style="color: var(--muted2);">-</div>
+                            `}
+                        </td>
+                        <td class="p-2 align-middle next-plan-target border" style="border-color: var(--line);" data-inst-id="${inst.id}">
+                            ${(nextPlanData[inst.id] && nextPlanData[inst.id].length > 0) ? `
+                                <div class="flex flex-col gap-1">
+                                    ${nextPlanData[inst.id].slice(0, 4).map(np => `
+                                        <div class="flex items-center justify-between gap-2 whitespace-nowrap group">
+                                            <div class="min-w-0 font-semibold text-[11px] truncate" style="color: #c4b5fd;">${np.product_name} _ ${np.test_name}</div>
+                                            <button
+                                                onclick="removeNextPlan(${inst.id}, ${np.test_id})"
+                                                class="hidden group-hover:inline-flex items-center justify-center w-5 h-5 rounded border hover:bg-white/10"
+                                                style="border-color: var(--line); color: var(--muted);"
+                                                title="Remove from next plan"
+                                            >✕</button>
+                                        </div>
+                                    `).join('')}
+                                    ${nextPlanData[inst.id].length > 4 ? `<div class="text-[9px] text-neutral-500 uppercase whitespace-nowrap">+${nextPlanData[inst.id].length - 4} more</div>` : ''}
+                                </div>
+                            ` : `
+                                <div class="text-[10px] uppercase tracking-widest flex items-center h-full justify-center" style="color: rgba(167,139,250,0.5); border: 1px dashed rgba(124,58,237,0.35); border-radius: 4px; padding: 2px 4px;">Drop here</div>
+                            `}
+                        </td>
+                        <td class="p-2 align-middle w-20 text-center border" style="border-color: var(--line);">${flagDisplay}</td>
+                    </tr>
+                `;
+            }).join('');
+
+            initSortable();
+        }
+
+        function initSortable() {
+            sortables.forEach(s => s.destroy());
+            sortables = [];
+
+            // Make queue draggable
+            sortables.push(new Sortable(document.getElementById('queue-list'), {
+                group: { name: 'hplc', pull: 'clone', put: false },
+                draggable: '.queue-item',
+                sort: false,
+                forceFallback: true,
+                fallbackOnBody: true,
+                ghostClass: 'drag-ghost',
+                animation: 200,
+                onStart: function() { isDragging = true; },
+                onEnd: function() { isDragging = false; }
+            }));
+
+            // Make Product Name_Test column drop targets
+            document.querySelectorAll('.sortable-target').forEach(el => {
+                sortables.push(new Sortable(el, {
+                    group: { name: 'hplc', put: true },
+                    draggable: '.queue-item',
+                    forceFallback: true,
+                    fallbackOnBody: true,
+                    animation: 200,
+                    ghostClass: 'drag-ghost',
+                    onAdd: async function (evt) {
+                        const isBlocked = el.getAttribute('data-blocked') === 'true';
+                        if (isBlocked) {
+                            alert("Cannot allocate: Hot water flush is overdue (crossed Thursday). Please complete the flush first.");
+                            evt.from.appendChild(evt.item);
+                            return;
+                        }
+
+                        const itemEl = evt.item;
+                        const testIdsStr = itemEl.getAttribute('data-test-ids');
+                        const hplcId = el.getAttribute('data-inst-id');
+                        
+                        console.log("Item dropped!", "Test IDs:", testIdsStr, "HPLC ID:", hplcId);
+                        
+                        if (!testIdsStr || !hplcId) {
+                            alert("Drop failed: Missing ID data on element.");
+                            return;
+                        }
+
+                        const testIds = testIdsStr.split(',').map(id => parseInt(id));
+                        try {
+                            const res = await fetch(`${API_BASE}/hplc/allocate`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ test_ids: testIds, hplc_id: parseInt(hplcId) })
+                            });
+                            
+                            if (!res.ok) {
+                                const errorText = await res.text();
+                                throw new Error(errorText);
+                            }
+                            
+                            loadData();
+                        } catch (e) {
+                            alert("API Error during allocation: " + e.message);
+                            console.error(e);
+                        } finally {
+                            // This dashboard is driven by API state; remove the cloned DOM node
+                            // so it doesn't look like it "stuck" in the instrument cell.
+                            if (itemEl && itemEl.parentNode) itemEl.parentNode.removeChild(itemEl);
+                        }
+                    }
+                }));
+            });
+
+            // Make Next Plan column drop targets (stores as next plan, not allocated)
+            document.querySelectorAll('.next-plan-target').forEach(el => {
+                sortables.push(new Sortable(el, {
+                    group: { name: 'hplc', put: true },
+                    draggable: '.queue-item',
+                    forceFallback: true,
+                    fallbackOnBody: true,
+                    animation: 200,
+                    ghostClass: 'drag-ghost',
+                    onAdd: async function (evt) {
+                        const itemEl = evt.item;
+                        const testIdsStr = itemEl.getAttribute('data-test-ids');
+                        const hplcId = el.getAttribute('data-inst-id');
+
+                        if (!testIdsStr || !hplcId) {
+                            alert("Drop failed: Missing ID data on element.");
+                            return;
+                        }
+
+                        const testIds = testIdsStr.split(',').map(id => parseInt(id));
+                        try {
+                            const res = await fetch(`${API_BASE}/hplc/next-plan`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ hplc_id: parseInt(hplcId), test_ids: testIds })
+                            });
+
+                            if (!res.ok) {
+                                const errorText = await res.text();
+                                throw new Error(errorText);
+                            }
+
+                            loadData();
+                        } catch (e) {
+                            alert("API Error saving next plan: " + e.message);
+                            console.error(e);
+                        } finally {
+                            if (itemEl && itemEl.parentNode) itemEl.parentNode.removeChild(itemEl);
+                        }
+                    }
+                }));
+            });
+        }
+
+        window.updateInstrumentStatus = async function(instId, status) {
+            // Apply status to ALL allocations for this instrument
+            const allocs = activeAllocations.filter(a => a.hplc_id === instId);
+            
+            // To prevent UI lockup and make it snappy, execute in parallel
+            await Promise.all(allocs.map(a => 
+                fetchAPI(`/hplc/allocation/${a.id}/status`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status })
+                })
+            ));
+            
+            loadData();
+        };
+
+        window.refreshFlushDate = async function(instId) {
+            try {
+                await fetchAPI(`/hplc/instruments/${instId}/flush`, { method: 'POST' });
+                loadData();
+            } catch (e) {
+                alert("Failed to refresh flush date");
+            }
+        };
+
+        window.unallocateGroup = async function(allocIdsCsv) {
+            const allocIds = String(allocIdsCsv || '')
+                .split(',')
+                .map(s => parseInt(s))
+                .filter(n => Number.isFinite(n));
+
+            if (allocIds.length === 0) return;
+
+            try {
+                const res = await fetch(`${API_BASE}/hplc/unallocate`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ allocation_ids: allocIds })
+                });
+                if (!res.ok) {
+                    const msg = await res.text();
+                    throw new Error(msg);
+                }
+                loadData();
+            } catch (e) {
+                alert("Failed to move back to queue: " + e.message);
+                console.error(e);
+            }
+        };
+
+        window.setChromatographer = async function(instId, name) {
+            const chosen = String(name || '').trim();
+            if (!chosen) return;
+            try {
+                const res = await fetch(`${API_BASE}/hplc/instruments/${instId}/chromatographer`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: chosen })
+                });
+                if (!res.ok) {
+                    const msg = await res.text();
+                    throw new Error(msg);
+                }
+                loadData();
+            } catch (e) {
+                alert("Failed to set chromatographer: " + e.message);
+                console.error(e);
+            }
+        };
+
+        window.removeNextPlan = async function(instId, testId) {
+            const items = nextPlanData[instId] || [];
+            const remaining = items.filter(i => i.test_id !== testId).map(i => i.test_id);
+            try {
+                await fetch(`${API_BASE}/hplc/next-plan`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ hplc_id: instId, test_ids: remaining, mode: 'replace' })
+                });
+                loadData();
+            } catch (e) {
+                alert("Failed to remove from next plan: " + e.message);
+                console.error(e);
+            }
+        };
+
+        // Browser Fullscreen API
+        window.toggleFullscreen = function() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().then(() => {
+                    document.getElementById('fs-btn').textContent = 'Exit Fullscreen';
+                    document.getElementById('fs-btn').className = 'px-3 py-1 rounded border transition-colors font-bold text-xs uppercase';
+                    document.getElementById('fs-btn').style.background = 'rgba(127,29,29,0.28)';
+                    document.getElementById('fs-btn').style.borderColor = 'rgba(248,113,113,0.35)';
+                    document.getElementById('fs-btn').style.color = 'var(--text)';
+                }).catch(err => {
+                    alert(`Error attempting to enable full-screen mode: ${err.message}`);
+                });
+            } else {
+                if (document.exitFullscreen) {
+                    document.exitFullscreen().then(() => {
+                        document.getElementById('fs-btn').textContent = 'Fullscreen';
+                        document.getElementById('fs-btn').className = 'px-3 py-1 rounded border transition-colors font-bold text-xs uppercase';
+                        document.getElementById('fs-btn').style.background = 'rgba(10,35,64,0.85)';
+                        document.getElementById('fs-btn').style.borderColor = 'var(--line)';
+                        document.getElementById('fs-btn').style.color = 'var(--text)';
+                    });
+                }
+            }
+        };
+
+        // Complete Reporting: release parked reporting allocations for an instrument
+        window.completeReporting = async function(instId) {
+            const allocs = (activeAllocations || []).filter(a => a.hplc_id === instId && a.status === 'Reporting Parked');
+            const testIds = allocs.map(a => a.test_allocation_id).filter(id => Number.isFinite(id));
+            const promises = allocs.map(a => fetch(`${API_BASE}/hplc/allocation/${a.id}/status`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status: 'Release Parked' })
+            }));
+            try {
+                await Promise.all(promises);
+                if (testIds.length > 0) {
+                    await fetch(`${API_BASE}/complete`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ test_ids: testIds })
+                    });
+                }
+            } catch (e) {
+                console.error(e);
+            }
+            loadData();
+        };
+
+        // Poll every 5 seconds
+        setInterval(loadData, 5000);
+        loadData();
+    </script>
+</body>
+</html>

@@ -5,3 +5,9 @@ build/
 dist/
 perf_data_*.xlsx
 *.spec
+node_modules/
+.vite/
+.agents/
+python_app/
+hplc_standalone_cursor/
+*.zip

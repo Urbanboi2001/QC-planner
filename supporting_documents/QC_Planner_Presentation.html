@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QC Planner - Presentation</title>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&family=Outfit:wght@400;700&display=swap"
+        rel="stylesheet">
+    <style>
+        :root {
+            --primary: #4F46E5;
+            --secondary: #10B981;
+            --dark: #0f172a;
+            --card-bg: rgba(30, 41, 59, 0.7);
+            --text-main: #f8fafc;
+            --text-muted: #cbd5e1;
+            --accent: #6366f1;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--dark);
+            color: var(--text-main);
+            overflow-x: hidden;
+            background-image:
+                radial-gradient(circle at 15% 50%, rgba(79, 70, 229, 0.15) 0%, transparent 50%),
+                radial-gradient(circle at 85% 30%, rgba(16, 185, 129, 0.1) 0%, transparent 50%);
+            line-height: 1.6;
+        }
+
+        h1,
+        h2,
+        h3,
+        h4 {
+            font-family: 'Outfit', sans-serif;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 4rem 2rem;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 5rem;
+            animation: fadeInDown 1s ease-out;
+        }
+
+        header h1 {
+            font-size: 4.5rem;
+            font-weight: 800;
+            background: linear-gradient(135deg, #818cf8, #34d399);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 1rem;
+            letter-spacing: -2px;
+        }
+
+        header p {
+            font-size: 1.5rem;
+            color: var(--text-muted);
+            max-width: 800px;
+            margin: 0 auto;
+            font-weight: 300;
+        }
+
+        .glass-panel {
+            background: var(--card-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 24px;
+            padding: 3rem;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            transition: transform 0.3s ease, box-shadow 0.3s ease;
+        }
+
+        .glass-panel:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 35px 60px -15px rgba(0, 0, 0, 0.6);
+            border-color: rgba(99, 102, 241, 0.4);
+        }
+
+        .section-title {
+            font-size: 2.5rem;
+            margin-bottom: 2rem;
+            position: relative;
+            display: inline-block;
+        }
+
+        .section-title::after {
+            content: '';
+            position: absolute;
+            left: 0;
+            bottom: -10px;
+            width: 60px;
+            height: 4px;
+            background: var(--primary);
+            border-radius: 2px;
+        }
+
+        /* The Grid */
+        .comparison-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+            margin-bottom: 4rem;
+        }
+
+        .comparison-card {
+            padding: 2rem;
+            background: linear-gradient(145deg, rgba(30, 41, 59, 0.8), rgba(15, 23, 42, 0.9));
+            border-radius: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .comparison-card h3 {
+            font-size: 1.5rem;
+            margin-bottom: 1rem;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .comparison-card p {
+            color: var(--text-muted);
+            font-size: 1.1rem;
+        }
+
+        .vs-badge {
+            background: rgba(239, 68, 68, 0.2);
+            color: #ef4444;
+            padding: 0.25rem 0.75rem;
+            border-radius: 999px;
+            font-size: 0.875rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            display: inline-block;
+        }
+
+        .win-badge {
+            background: rgba(16, 185, 129, 0.2);
+            color: #10b981;
+            padding: 0.25rem 0.75rem;
+            border-radius: 999px;
+            font-size: 0.875rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            display: inline-block;
+        }
+
+        /* Showcase Section */
+        .showcase {
+            display: grid;
+            grid-template-columns: 1.2fr 1fr;
+            gap: 4rem;
+            align-items: center;
+            margin-top: 5rem;
+        }
+
+        @media (max-width: 1024px) {
+            .showcase {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .screenshot-container {
+            position: relative;
+            border-radius: 16px;
+            padding: 10px;
+            background: linear-gradient(135deg, rgba(99, 102, 241, 0.3), rgba(16, 185, 129, 0.3));
+            animation: pulse-border 3s infinite alternate;
+        }
+
+        .screenshot-container img {
+            width: 100%;
+            border-radius: 12px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.4);
+            display: block;
+        }
+
+        .benefits-list {
+            list-style: none;
+        }
+
+        .benefits-list li {
+            position: relative;
+            padding-left: 3rem;
+            margin-bottom: 2rem;
+        }
+
+        .benefits-list li::before {
+            content: '✓';
+            position: absolute;
+            left: 0;
+            top: -2px;
+            width: 32px;
+            height: 32px;
+            background: var(--primary);
+            color: white;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 1.2rem;
+            box-shadow: 0 0 15px rgba(79, 70, 229, 0.5);
+        }
+
+        .benefits-list h4 {
+            font-size: 1.3rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .benefits-list p {
+            color: var(--text-muted);
+        }
+
+        /* Animations */
+        @keyframes fadeInDown {
+            from {
+                opacity: 0;
+                transform: translateY(-30px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes pulse-border {
+            0% {
+                box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.4);
+            }
+
+            100% {
+                box-shadow: 0 0 0 15px rgba(99, 102, 241, 0);
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <!-- Header -->
+        <header>
+            <h1>QC Planner</h1>
+            <p>Next-Generation Sample Analysis & Laboratory Workflow Orchestration</p>
+        </header>
+
+        <!-- Aim & Mission -->
+        <div class="glass-panel" style="margin-bottom: 4rem;">
+            <h2 class="section-title">Focusing on Powerful Functionality</h2>
+            <p style="font-size: 1.25rem; font-weight: 300;">
+                QC Planner is engineered to replace fragmented, slow manual spreadsheets with a <strong>centralized,
+                    feature-rich, and interactive digital workspace</strong>. By removing tedious rows of data entry and
+                replacing them with a streamlined, drag-to-select Matrix and Live KPIs, precision in laboratory
+                operations has never been more effortless.
+            </p>
+        </div>
+
+        <!-- The Problem with Excel -->
+        <h2 class="section-title" style="text-align: center; width: 100%; margin-bottom: 3rem;">Why It Decimates Manual
+            Log Books</h2>
+
+        <div class="comparison-grid">
+            <div class="comparison-card">
+                <span class="vs-badge">Clunky Row Handling</span>
+                <span class="win-badge" style="float:right;">QC Planner</span>
+                <h3>Intelligent Allocation Matrix</h3>
+                <p>Instead of endless scrolling and messy row checkboxes in Excel, QC Planner provides a responsive
+                    <strong>Cell-Based Selection System</strong>. Users intuitively left-click and drag to select
+                    individual tests, applying custom context-aware actions instantaneously.</p>
+            </div>
+
+            <div class="comparison-card">
+                <span class="vs-badge">Human Error in Books</span>
+                <span class="win-badge" style="float:right;">QC Planner</span>
+                <h3>Automated Logic & Validation</h3>
+                <p>Manual tracking relies on operators memory. QC Planner natively <strong>blocks incorrect
+                        workflows</strong>. It automatically disallows multi-test selections across different batches
+                    and validates your moves in real-time, drastically reducing human error.</p>
+            </div>
+
+            <div class="comparison-card">
+                <span class="vs-badge">Static Spreadsheets</span>
+                <span class="win-badge" style="float:right;">QC Planner</span>
+                <h3>Live Interactive Dashboards</h3>
+                <p>An Excel sheet doesn't summarize workflows instantly. QC Planner features a robust <strong>Real-Time
+                        Analytics Engine</strong>, calculating accurate Key Performance Indicators (KPIs) dynamically as
+                    users transition states around the laboratory.</p>
+            </div>
+        </div>
+
+        <!-- App Showcase & Benefits -->
+        <div class="glass-panel showcase">
+            <div class="screenshot-container">
+                <!-- Fallback gradient if missing image -->
+                <div id="fallback-bg"
+                    style="width: 100%; height: 100%; min-height: 400px; background: #1e293b; border-radius: 12px; display: none; align-items: center; justify-content: center; flex-direction: column; color: #94a3b8;">
+                    <svg width="64" height="64" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"
+                        xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z">
+                        </path>
+                    </svg>
+                    <span style="margin-top: 10px;">Screenshot Image Missing</span>
+                </div>
+                <!-- Main dashboard image -->
+                <img src="stitch/stitch/planning_dashboard_functional/screen.png" alt="QC Planner Dashboard"
+                    onerror="this.style.display='none'; document.getElementById('fallback-bg').style.display='flex';">
+            </div>
+
+            <div>
+                <h2 class="section-title">Core App Features</h2>
+                <ul class="benefits-list">
+                    <li>
+                        <h4>Smart Context Menus</h4>
+                        <p>A right-click dynamically adapts based on the exact status of your selected tests, revealing
+                            only relevant options (such as Allocate, Complete, or Flag). No more cluttered toolbars.</p>
+                    </li>
+                    <li>
+                        <h4>Role-Based Workspaces</h4>
+                        <p>Through robust internal security, Admins, Planners, and Analysts see exact feature-sets
+                            tailored exclusively to their roles. Analytics and user controls remain safely partitioned.
+                        </p>
+                    </li>
+                    <li>
+                        <h4>Intelligent Filtering Canvas</h4>
+                        <p>Massive datasets are instantly navigable. Apply granular multi-layer filters paired with a
+                            responsive "Clear Filters" macro, ensuring analysts find specific batches in seconds.</p>
+                    </li>
+                    <li>
+                        <h4>Seamless State Integration</h4>
+                        <p>As allocations change, color-coded state indicators shift instantly. The web application
+                            perfectly syncs complex Python backend processing to a lightning-fast modern frontend.</p>
+                    </li>
+                </ul>
+            </div>
+        </div>
+
+    </div>
+
+</body>
+
+</html>

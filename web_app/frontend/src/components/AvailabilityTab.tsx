@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { api, AnalystShift } from '../api';
-import { Select, MenuItem, FormControl } from '@mui/material';
-import '../App.css';
+import { Select, MenuItem, FormControl, Box, Typography, Button, Card, TableContainer, Table, TableHead, TableBody, TableRow, TableCell, CircularProgress } from '@mui/material';
+import UploadIcon from '@mui/icons-material/Upload';
+import RefreshIcon from '@mui/icons-material/Refresh';
+import DeleteIcon from '@mui/icons-material/Delete';
 
 export const AvailabilityTab = () => {
     const [shifts, setShifts] = useState<AnalystShift[]>([]);
@@ -42,6 +44,21 @@ export const AvailabilityTab = () => {
         }
     };
 
+    const handleClearShifts = async () => {
+        if (!window.confirm("Are you sure you want to clear all shift data?")) return;
+        try {
+            setLoading(true);
+            await api.clearShifts();
+            alert("All shifts cleared successfully.");
+            loadData();
+        } catch (e: any) {
+            console.error(e);
+            alert("Clear failed: " + (e.response?.data?.detail || e.message));
+        } finally {
+            setLoading(false);
+        }
+    };
+
     // Pivot Data
     // 1. Get unique Dates
     const uniqueDates = Array.from(new Set(shifts.map(s => s.date))).sort();
@@ -72,23 +89,24 @@ export const AvailabilityTab = () => {
     });
 
     const getShiftColor = (code: string) => {
-        if (code === 'G') return '#dcfce7'; // green
-        if (code === '1') return '#e0f2fe'; // blue
-        if (code === '2') return '#ffedd5'; // orange
-        if (code === '3') return '#f3e8ff'; // purple
-        if (code === 'WO') return '#fee2e2'; // red/pink
+        if (code === 'A') return '#bbf7d0'; // light green
+        if (code === 'B') return '#bfdbfe'; // light blue
+        if (code === 'C') return '#e9d5ff'; // light purple
+        if (code === 'G') return '#a5f3fc'; // light teal
+        if (code === 'OFF' || code === 'X') return '#e5e7eb'; // light gray
+        if (code === 'L') return '#fef3c7'; // light yellow
+        if (code === 'H') return '#fed7aa'; // light orange
         return 'transparent';
     };
 
     return (
-        <div style={{ padding: 20 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-                <div>
-                    <h2>Analyst Availability</h2>
-                    <p>Manage shift schedules. Upload standardized Excel file.</p>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center' }}>
-                    <FormControl size="small" style={{ minWidth: 150, marginRight: 10, background: 'white', borderRadius: 4 }}>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <Card sx={{ p: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
+                <Box>
+                    <Typography variant="body2" color="text.secondary">Manage shift schedules. Upload standardized Excel file.</Typography>
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+                    <FormControl size="small" sx={{ minWidth: 150, bgcolor: 'background.paper' }}>
                         <Select
                             value={filterRole}
                             onChange={(e) => setFilterRole(e.target.value)}
@@ -102,16 +120,29 @@ export const AvailabilityTab = () => {
                         </Select>
                     </FormControl>
 
-                    <button onClick={loadData} style={{ marginRight: 10, background: '#64748b' }}>Refresh</button>
-                    <label style={{
-                        background: '#2563eb',
-                        color: 'white',
-                        padding: '8px 16px',
-                        borderRadius: 6,
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        display: 'inline-block'
-                    }}>
+                    <Button
+                        variant="outlined"
+                        onClick={loadData}
+                        startIcon={<RefreshIcon />}
+                        sx={{ color: 'text.secondary', borderColor: 'divider' }}
+                    >
+                        Refresh
+                    </Button>
+                    <Button
+                        variant="outlined"
+                        color="error"
+                        onClick={handleClearShifts}
+                        startIcon={<DeleteIcon />}
+                        disabled={loading || shifts.length === 0}
+                    >
+                        Clear All
+                    </Button>
+                    <Button
+                        variant="contained"
+                        component="label"
+                        startIcon={<UploadIcon />}
+                        disabled={loading}
+                    >
                         {loading ? "Uploading..." : "Upload Schedule"}
                         <input
                             type="file"
@@ -120,48 +151,108 @@ export const AvailabilityTab = () => {
                             style={{ display: 'none' }}
                             disabled={loading}
                         />
-                    </label>
-                </div>
-            </div>
+                    </Button>
+                </Box>
+            </Card>
 
-            {shifts.length === 0 && !loading && <div style={{ padding: 20, textAlign: 'center', color: '#666' }}>No shift data found. Please upload a schedule.</div>}
+            {shifts.length === 0 && !loading && (
+                <Box sx={{ p: 4, textAlign: 'center' }}>
+                    <Typography color="text.secondary">No shift data found. Please upload a schedule.</Typography>
+                </Box>
+            )}
+
+            {loading && shifts.length === 0 && (
+                <Box sx={{ display: 'flex', justifyContent: 'center', p: 8 }}>
+                    <CircularProgress />
+                </Box>
+            )}
 
             {shifts.length > 0 && (
-                <div className="grid-container" style={{ overflowX: 'auto' }}>
-                    <table>
-                        <thead>
-                            <tr>
-                                <th style={{ position: 'sticky', left: 0, zIndex: 1, background: '#f8fafc', borderRight: '2px solid #e2e8f0' }}>Analyst</th>
-                                {uniqueDates.map(d => (
-                                    <th key={d} style={{ minWidth: 50, textAlign: 'center' }}>{d}</th>
-                                ))}
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {filteredAnalysts.map(analyst => (
-                                <tr key={analyst}>
-                                    <td style={{ position: 'sticky', left: 0, background: 'white', borderRight: '2px solid #e2e8f0', fontWeight: 500 }}>
-                                        {analyst}
-                                        {analystRoleMap.get(analyst) && <span style={{ fontSize: '0.75em', color: '#666', display: 'block', fontWeight: 'normal' }}>{analystRoleMap.get(analyst)}</span>}
-                                    </td>
-                                    {uniqueDates.map(date => {
-                                        const code = shiftMap.get(`${analyst}|${date}`) || "";
+                <Card sx={{ width: '100%', overflow: 'hidden' }}>
+                    <TableContainer sx={{ maxHeight: 'calc(100vh - 280px)' }}>
+                        <Table stickyHeader size="small">
+                            <TableHead>
+                                <TableRow>
+                                    <TableCell
+                                        sx={{
+                                            position: 'sticky',
+                                            left: 0,
+                                            zIndex: 10,
+                                            backgroundColor: 'background.paper',
+                                            borderRight: '2px solid',
+                                            borderColor: 'divider',
+                                        }}
+                                    >
+                                        Analyst
+                                    </TableCell>
+                                    {uniqueDates.map(d => {
+                                        const parts = d.split('-');
+                                        let displayDate: React.ReactNode = d;
+                                        if (parts.length === 3) {
+                                            const [y, m, day] = parts;
+                                            const shortY = y.slice(-2);
+                                            const dateObj = new Date(parseInt(y), parseInt(m) - 1, parseInt(day));
+                                            const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                                            const ddd = days[dateObj.getDay()];
+                                            displayDate = (
+                                                <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', lineHeight: 1.1 }}>
+                                                    <Typography sx={{ fontWeight: 'bold', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>{`${day}-${m}-${shortY}`}</Typography>
+                                                    <Typography sx={{ color: 'text.secondary', fontSize: '0.65rem', whiteSpace: 'nowrap' }}>{ddd}</Typography>
+                                                </Box>
+                                            );
+                                        }
                                         return (
-                                            <td key={date} style={{
-                                                textAlign: 'center',
-                                                backgroundColor: getShiftColor(code),
-                                                fontWeight: code ? 'bold' : 'normal'
-                                            }}>
-                                                {code}
-                                            </td>
+                                            <TableCell key={d} sx={{ minWidth: 60, textAlign: 'center', padding: '6px 4px' }}>
+                                                {displayDate}
+                                            </TableCell>
                                         );
                                     })}
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
+                                </TableRow>
+                            </TableHead>
+                            <TableBody>
+                                {filteredAnalysts.map(analyst => (
+                                    <TableRow key={analyst} hover>
+                                        <TableCell
+                                            sx={{
+                                                position: 'sticky',
+                                                left: 0,
+                                                zIndex: 1,
+                                                backgroundColor: 'background.paper',
+                                                borderRight: '2px solid',
+                                                borderColor: 'divider',
+                                                fontWeight: 500
+                                            }}
+                                        >
+                                            <Typography variant="body2" fontWeight="bold">{analyst}</Typography>
+                                            {analystRoleMap.get(analyst) && (
+                                                <Typography variant="caption" color="text.secondary" display="block">
+                                                    {analystRoleMap.get(analyst)}
+                                                </Typography>
+                                            )}
+                                        </TableCell>
+                                        {uniqueDates.map(date => {
+                                            const code = shiftMap.get(`${analyst}|${date}`) || "";
+                                            return (
+                                                <TableCell
+                                                    key={date}
+                                                    sx={{
+                                                        textAlign: 'center',
+                                                        backgroundColor: getShiftColor(code),
+                                                        fontWeight: code ? 'bold' : 'normal',
+                                                        borderBottom: '1px solid #f1f5f9'
+                                                    }}
+                                                >
+                                                    {code}
+                                                </TableCell>
+                                            );
+                                        })}
+                                    </TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    </TableContainer>
+                </Card>
             )}
-        </div>
+        </Box>
     );
 };
