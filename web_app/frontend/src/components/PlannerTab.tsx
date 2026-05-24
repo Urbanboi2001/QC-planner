@@ -28,6 +28,7 @@ export const PlannerTab = () => {
 
     // Column Width State
     const colWidths: Record<string, number> = {
+        "Completion Due": 105,
         "OTIF / Due date": 95,
         "Year": 73,
         "Week": 80,
@@ -418,20 +419,16 @@ export const PlannerTab = () => {
             { id: 'Test Info', name: 'Test Info', columns: [], visibleCols: [] }
         ];
 
-        let inSampleInfo = true;
         orderedColumns.forEach(c => {
-            if (inSampleInfo) {
-                groups[0].columns.push(c);
-                if (c.toLowerCase() === 'stability condition') {
-                    inSampleInfo = false;
-                }
-            } else {
+            if (c.startsWith('Test')) {
                 groups[1].columns.push(c);
+            } else {
+                groups[0].columns.push(c);
             }
         });
 
         const rCols: string[] = [];
-        const alwaysVisibleInSampleInfo = new Set(['Sample Type', 'Product', 'Batch No', 'Status', 'Week']);
+        const alwaysVisibleInSampleInfo = new Set(['Sample Type', 'Product', 'Batch No', 'Status', 'Week', 'Completion Due', 'OTIF / Due date']);
 
         groups.forEach(g => {
             if (g.columns.length === 0) return;
@@ -716,6 +713,21 @@ export const PlannerTab = () => {
                         </Menu>
 
 
+                        <Button
+                            variant="outlined"
+                            onClick={async () => {
+                                try {
+                                    await api.downloadSampleTemplate();
+                                } catch (e) {
+                                    alert("Failed to download template.");
+                                }
+                            }}
+                            startIcon={<DownloadIcon fontSize="small" />}
+                            sx={{ color: 'text.secondary', borderColor: 'divider', textTransform: 'none', py: 0.25, fontSize: '0.75rem' }}
+                            size="small"
+                        >
+                            Template
+                        </Button>
                         <Button
                             variant="contained"
                             component="label"

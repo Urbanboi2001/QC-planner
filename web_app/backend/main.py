@@ -205,6 +205,59 @@ async def upload_kitting_file(file: UploadFile = File(...), mode: str = Form("re
         if os.path.exists(temp_file):
             os.remove(temp_file)
 
+@app.post("/import/prep-group")
+async def upload_prep_group_file(file: UploadFile = File(...), mode: str = Form("replace")):
+    temp_file = f"temp_prep_{file.filename}"
+    try:
+        with open(temp_file, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+        
+        from import_data import import_prep_group_master_excel
+        result = import_prep_group_master_excel(temp_file, mode)
+        return {"status": "success", "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if os.path.exists(temp_file):
+            os.remove(temp_file)
+
+@app.get("/export/prep-group-template")
+def export_prep_group_template():
+    import pandas as pd
+    from fastapi.responses import FileResponse
+    df = pd.DataFrame({
+        "Prep Group ID": ["GRP-101", "GRP-102"],
+        "Product Code": ["PRD-A-10mg", "PRD-B-20mg"],
+        "Product Name": ["Aspirin 10mg", "Ibuprofen 20mg"],
+        "Test Name": ["Assay", "Dissolution"],
+        "Active Status": ["True", "True"]
+    })
+    temp_file = "Prep_Group_Template.xlsx"
+    df.to_excel(temp_file, index=False)
+    return FileResponse(temp_file, filename="Prep_Group_Template.xlsx", media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+@app.get("/export/sample-template")
+def export_sample_template():
+    import pandas as pd
+    from fastapi.responses import FileResponse
+    df = pd.DataFrame({
+        "Year": ["2026", "2026"],
+        "Week": ["W1", "W2"],
+        "Month": ["May", "May"],
+        "Sample Type": ["SFG", "STB"],
+        "AR No.": ["AR-1001", "AR-1002"],
+        "Product Name": ["GLuconorm SR", "ACOTIAMIDE ER 300mg"],
+        "Material code": ["315745", "321212"],
+        "Batch No": ["B123", "B124"],
+        "Tentative Receive Date": ["2026-05-18", ""],
+        "Received On": ["", "2026-05-18"],
+        "Released On": ["", ""],
+        "Status": ["Pending", "Pending"]
+    })
+    temp_file = "Sample_Template.xlsx"
+    df.to_excel(temp_file, index=False)
+    return FileResponse(temp_file, filename="Sample_Template.xlsx", media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
 @app.get("/kitting/daily")
 def get_daily_kitting(date: str = None, db: Session = Depends(database.get_db), current_user: models.User = Depends(get_current_user)):
     from datetime import datetime
@@ -575,16 +628,16 @@ def get_grid_data(db: Session = Depends(database.get_db), current_user: models.U
         }
         
         # Merge Extra
+        test_map = {t.test_name: t for t in s.tests}
+        
         if s.extra_data:
-            test_map = {t.test_name: t for t in s.tests}
-            
             for k, v in s.extra_data.items():
                 str_val = str(v)
                 row_data[k] = {"value": str_val} 
                 
                 # If this value matches a test name, attach metadata
                 if str_val in test_map:
-                    t = test_map[str_val]
+                    t = test_map.pop(str_val)
                     row_data[k]["meta"] = {
                         "id": t.id,
                         "status": t.status,
@@ -593,6 +646,28 @@ def get_grid_data(db: Session = Depends(database.get_db), current_user: models.U
                         "hypo_count": t.hypo_count,
                         "retest_count": t.retest_count
                     }
+            
+        # For any tests that were allocated but not explicitly in extra_data,
+        # add them as dynamic TestN columns
+        idx = 1
+        for t_name, t in test_map.items():
+            while f"Test{idx}" in row_data:
+                idx += 1
+            col_name = f"Test{idx}"
+            if col_name not in all_columns:
+                all_columns.append(col_name)
+            row_data[col_name] = {
+                "value": t_name,
+                "meta": {
+                    "id": t.id,
+                    "status": t.status,
+                    "flag": t.flag,
+                    "analyst": t.analyst,
+                    "hypo_count": t.hypo_count,
+                    "retest_count": t.retest_count
+                }
+            }
+            idx += 1
         
         # Ensure all columns exist
         for col in all_columns:
@@ -805,6 +880,7 @@ def outside_lab(payload: schemas.OutsideLabRequest, db: Session = Depends(databa
             extra = s.extra_data or {}
             due = s.tentative_receive_date + timedelta(days=45)
             extra["OTIF / Due date"] = due.strftime("%Y-%m-%d")
+            # We don't overwrite Completion Due here, it remains based on W1-W4 logic.
             if s.released_on:
                 extra["OTIF Status"] = "HIT" if s.released_on <= due else "MISS"
             else:
@@ -1528,6 +1604,46 @@ def get_completion_prediction(db: Session = Depends(database.get_db), current_us
         predictions_by_category=pred_cats,
         high_risk_samples=high_risk
     )
+
+# --- Prep Group Master Endpoints ---
+@app.get("/prep-group-master", response_model=List[schemas.PrepGroupMasterBase])
+def get_prep_group_master(db: Session = Depends(database.get_db)):
+    return db.query(models.PrepGroupMaster).all()
+
+@app.post("/prep-group-master", response_model=schemas.PrepGroupMasterBase)
+def create_prep_group_master(payload: schemas.PrepGroupMasterCreate, db: Session = Depends(database.get_db)):
+    existing = db.query(models.PrepGroupMaster).filter(models.PrepGroupMaster.prep_group_id == payload.prep_group_id).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Prep group ID already exists")
+    new_group = models.PrepGroupMaster(**payload.model_dump() if hasattr(payload, "model_dump") else payload.dict())
+    db.add(new_group)
+    db.commit()
+    db.refresh(new_group)
+    return new_group
+
+@app.put("/prep-group-master/{id}", response_model=schemas.PrepGroupMasterBase)
+def update_prep_group_master(id: int, prep_group: schemas.PrepGroupMasterUpdate, db: Session = Depends(database.get_db)):
+    db_group = db.query(models.PrepGroupMaster).filter(models.PrepGroupMaster.id == id).first()
+    if db_group is None:
+        raise HTTPException(status_code=404, detail="Prep group not found")
+    
+    update_data = prep_group.dict(exclude_unset=True)
+    for key, value in update_data.items():
+        setattr(db_group, key, value)
+    
+    db.commit()
+    db.refresh(db_group)
+    return db_group
+
+@app.delete("/prep-group-master/{id}")
+def delete_prep_group_master(id: int, db: Session = Depends(database.get_db)):
+    db_group = db.query(models.PrepGroupMaster).filter(models.PrepGroupMaster.id == id).first()
+    if db_group is None:
+        raise HTTPException(status_code=404, detail="Prep group not found")
+    
+    db.delete(db_group)
+    db.commit()
+    return {"detail": "Prep group deleted"}
 
 # --- Frontend Serving (For PyInstaller / Production) ---
 from fastapi.staticfiles import StaticFiles

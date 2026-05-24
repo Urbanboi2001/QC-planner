@@ -168,3 +168,28 @@ class PredictionResponse(BaseModel):
     summary: PredictionSummary
     predictions_by_category: List[CategoryPrediction]
     high_risk_samples: List[HighRiskSample]
+
+# --- Prep Group Master Models ---
+class PrepGroupMasterBase(BaseModel):
+    id: Optional[int] = None
+    prep_group_id: str
+    product_code: str
+    product_name: Optional[str] = None
+    test_name: str
+    active_status: bool = True
+
+    class Config:
+        from_attributes = True
+
+class PrepGroupMasterCreate(BaseModel):
+    prep_group_id: str
+    product_code: str
+    product_name: Optional[str] = None
+    test_name: str
+    active_status: bool = True
+
+class PrepGroupMasterUpdate(BaseModel):
+    product_code: Optional[str] = None
+    product_name: Optional[str] = None
+    test_name: Optional[str] = None
+    active_status: Optional[bool] = None

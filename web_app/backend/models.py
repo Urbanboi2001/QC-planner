@@ -129,3 +129,13 @@ class KittingMaster(Base):
     test_name = Column(String, index=True, nullable=True)
     requirements = Column(JSON, default={})
 
+class PrepGroupMaster(Base):
+    __tablename__ = "prep_group_master"
+    
+    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    prep_group_id = Column(String, index=True)
+    product_code = Column(String, index=True)
+    product_name = Column(String, nullable=True)
+    test_name = Column(String, index=True)
+    active_status = Column(Boolean, default=True)
+

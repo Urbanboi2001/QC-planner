@@ -184,14 +184,66 @@ export const api = {
         const res = await axios.get(`${API_URL}/kitting/master`);
         return res.data;
     },
+    
+    getPrepGroups: async () => {
+        const res = await axios.get<PrepGroupMaster[]>(`${API_URL}/prep-group-master`);
+        return res.data;
+    },
+    createPrepGroup: async (data: Partial<PrepGroupMaster>) => {
+        const res = await axios.post(`${API_URL}/prep-group-master`, data);
+        return res.data;
+    },
+    updatePrepGroup: async (id: number, data: Partial<PrepGroupMaster>) => {
+        const res = await axios.put(`${API_URL}/prep-group-master/${id}`, data);
+        return res.data;
+    },
+    deletePrepGroup: async (id: number) => {
+        const res = await axios.delete(`${API_URL}/prep-group-master/${id}`);
+        return res.data;
+    },
+    importPrepGroup: async (formData: FormData) => {
+        const res = await axios.post(`${API_URL}/import/prep-group`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' }
+        });
+        return res.data;
+    },
+    downloadPrepGroupTemplate: async () => {
+        const res = await axios.get(`${API_URL}/export/prep-group-template`, { responseType: 'blob' });
+        if (res.data.type && res.data.type.includes('text/html')) {
+            alert("Error: The server returned a web page instead of an Excel file. This usually means the new API endpoint is not active yet. Please fully close and restart the Python backend server (run.py).");
+            return;
+        }
+        const url = window.URL.createObjectURL(new Blob([res.data]));
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', 'Prep_Group_Template.xlsx');
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    },
+    downloadSampleTemplate: async () => {
+        const res = await axios.get(`${API_URL}/export/sample-template`, { responseType: 'blob' });
+        if (res.data.type && res.data.type.includes('text/html')) {
+            alert("Error: The server returned a web page instead of an Excel file. This usually means the new API endpoint is not active yet. Please fully close and restart the Python backend server (run.py).");
+            return;
+        }
+        const url = window.URL.createObjectURL(new Blob([res.data]));
+        const link = document.createElement('a');
+        link.href = url;
+        link.setAttribute('download', 'Sample_Template.xlsx');
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    },
+
     getCompletionPrediction: async (): Promise<PredictionResponse> => {
         const res = await axios.get(`${API_URL}/analytics/completion-prediction`);
         return res.data;
     }
+
 };
 
 export const authApi = {
-// ... existing authApi ...
     login: async (params: URLSearchParams) => {
         const res = await axios.post(`${API_URL}/token`, params, {
             headers: {
@@ -284,4 +336,13 @@ export interface PredictionResponse {
     summary: PredictionSummary;
     predictions_by_category: CategoryPrediction[];
     high_risk_samples: HighRiskSample[];
+}
+
+export interface PrepGroupMaster {
+    id?: number;
+    prep_group_id: string;
+    product_code: string;
+    product_name: string | null;
+    test_name: string;
+    active_status: boolean;
 }

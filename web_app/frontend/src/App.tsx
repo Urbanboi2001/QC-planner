@@ -16,7 +16,9 @@ import { AvailabilityTab } from './components/AvailabilityTab';
 import { AnalyticsTab } from './components/AnalyticsTab';
 import { AdminTab } from './components/AdminTab';
 import { KittingTab } from './components/KittingTab';
+import { PrepGroupTab } from './components/PrepGroupTab';
 import ScienceIcon from '@mui/icons-material/Science';
+import CategoryIcon from '@mui/icons-material/Category';
 
 const SIDEBAR_WIDTH = 64;
 
@@ -44,8 +46,10 @@ function App() {
             { id: 1, text: 'Matrix', icon: <GridViewIcon />, comp: <AllocationMatrixTab /> },
             { id: 2, text: 'Availability', icon: <InventoryIcon />, comp: <AvailabilityTab /> },
             { id: 3, text: 'Kitting', icon: <ScienceIcon />, comp: <KittingTab /> },
-            { id: 4, text: 'Analytics', icon: <AnalyticsIcon />, comp: <AnalyticsTab /> }
+            { id: 4, text: 'Prep Group Master', icon: <CategoryIcon />, comp: <PrepGroupTab /> },
+            { id: 5, text: 'Analytics', icon: <AnalyticsIcon />, comp: <AnalyticsTab /> }
         ];
+
     } else if (user.role === 'Analyst') {
         tabs = [
             { id: 0, text: 'My Allocations', icon: <GridViewIcon />, comp: <AllocationMatrixTab fixedAnalyst={user.username} /> },

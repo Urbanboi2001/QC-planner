@@ -1,0 +1,282 @@
+{
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\capture_screenshots.py": {
+    "mtime": 1776305883.2104633,
+    "hash": "92693aa674ee7ce5b96b589da87bbda9"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\check_columns.py": {
+    "mtime": 1770304495.8329961,
+    "hash": "ae2e5a3f88e2078edc62cf4b6149f8a9"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\check_com.py": {
+    "mtime": 1770305943.2698116,
+    "hash": "9e6237754cfe95ab6f9deb8d0f3e6a2f"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\process_icon.py": {
+    "mtime": 1770138853.368707,
+    "hash": "a06878005059f86fc34ff6ea058fc2dc"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\qc_alloc_club_productstrength.py": {
+    "mtime": 1770823883.230279,
+    "hash": "35fe1819ececf625ee399664f5fd5044"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\verify_dashboard_logic.py": {
+    "mtime": 1769644422.9238324,
+    "hash": "3fd51e0bcd09924e6fd8e1a50b1e8448"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\verify_fix.py": {
+    "mtime": 1770133566.552498,
+    "hash": "e37e6f82ce46cecacbbf8b738dca354b"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\verify_otif.py": {
+    "mtime": 1770137446.6854482,
+    "hash": "c4ef76fb43dcda18f5acec8ae735b937"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\verify_row_completion.py": {
+    "mtime": 1767106482.161563,
+    "hash": "02c72d20de47da323dfaccda8a78158f"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\supporting_documents\\create_pptx.py": {
+    "mtime": 1776305922.4065702,
+    "hash": "ff3fcb24708923b8a68bc5332d65b0eb"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\supporting_documents\\extract_features.py": {
+    "mtime": 1774114878.8836248,
+    "hash": "2b3642f907d43deea7a3111d811b0b17"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\supporting_documents\\generate_perf_data.py": {
+    "mtime": 1769277163.2484856,
+    "hash": "b101b88a276cb6aa416b5d8087f08024"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\supporting_documents\\measure_perf.py": {
+    "mtime": 1769277165.137457,
+    "hash": "e06ca9a8b7f28224b02217d1d10eadfd"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\auth.py": {
+    "mtime": 1777199809.9484897,
+    "hash": "211ee47aff1391168c83bb90775b69d3"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\database.py": {
+    "mtime": 1778262555.0902257,
+    "hash": "78b8a84c08038ea1765218c0da9f9233"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\export_db.py": {
+    "mtime": 1777612476.7134974,
+    "hash": "1c85330eb40b8e97fcf05289146d8687"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\fix_db_schema.py": {
+    "mtime": 1767276329.0708058,
+    "hash": "066e323de089cb2cde8b3dc7267b2b0e"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\import_data.py": {
+    "mtime": 1778906469.2269795,
+    "hash": "6dbc4bfac7abb1fcc11fd47b39026326"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\insert_admin.py": {
+    "mtime": 1777171402.0380888,
+    "hash": "3a80ea5dd988660000f6278e34ceadb6"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\main.py": {
+    "mtime": 1778906479.525386,
+    "hash": "2f3b5b2efcf65bcdf7d09d5127829860"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\models.py": {
+    "mtime": 1778119299.3305335,
+    "hash": "1bad4a1cfcb81e3df95928beafa32aa4"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\query.py": {
+    "mtime": 1778203162.6218185,
+    "hash": "de779e0a5a206cb390066009ca115d8a"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\run.py": {
+    "mtime": 1778806614.1156874,
+    "hash": "afd50517e821a4896f658200c3e04f45"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\schemas.py": {
+    "mtime": 1778895005.0474486,
+    "hash": "e9b81df66024c5cceeefb72fb2a702d0"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\vite.config.ts": {
+    "mtime": 1767264826.3298793,
+    "hash": "6fe23ce351eb0785f8cb4ec7ab652599"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\api.ts": {
+    "mtime": 1778895059.9724095,
+    "hash": "8d22bd3308649204bdb1ac256e6b4241"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\App.tsx": {
+    "mtime": 1778893507.0136833,
+    "hash": "cb51e04f7ee7cd20a4c3d84ccd83f80a"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\AuthContext.tsx": {
+    "mtime": 1778893818.8620567,
+    "hash": "e37181a67738d4d31ee3413cf58b4571"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\main.tsx": {
+    "mtime": 1775409762.5187547,
+    "hash": "a6ca9e6b235f19e7f5293c7b3a797407"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\theme.ts": {
+    "mtime": 1774180180.102172,
+    "hash": "255efe4b87f0737c2a351cde13685e0b"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\vite-env.d.ts": {
+    "mtime": 1767264874.2568698,
+    "hash": "8f68c27c3fc38817b2726b20e2d4f1ee"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\AdminTab.tsx": {
+    "mtime": 1777631802.1681573,
+    "hash": "5c5021bf6ff804339a457a7cf7f8ef4e"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\AllocationDialog.tsx": {
+    "mtime": 1778894153.379174,
+    "hash": "f7d24210eafd26f924b1ad29a72fe5fc"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\AllocationMatrixTab.tsx": {
+    "mtime": 1778518167.191485,
+    "hash": "0d5c1fbeeb5463a295924c090b262b0b"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\AnalyticsTab.tsx": {
+    "mtime": 1778896527.000137,
+    "hash": "9b4559ae9e54beb4a649b410ff60b021"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\AvailabilityTab.tsx": {
+    "mtime": 1778417163.9830654,
+    "hash": "3d80da4a65e03b29b5703a0966048189"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\ContextMenu.tsx": {
+    "mtime": 1778517477.6145544,
+    "hash": "4ee6a308aba2b2fc1f7dec80bb3609ab"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\EditDialog.tsx": {
+    "mtime": 1767269240.461468,
+    "hash": "01a75410444dfe285fbfe776b322c949"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\KittingTab.tsx": {
+    "mtime": 1778036972.6369407,
+    "hash": "c6e6a16a0c66f422d73feebcd4d26c61"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\LoginScreen.tsx": {
+    "mtime": 1778893517.7038202,
+    "hash": "41ea73db96839650498b8291b6e575f5"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\src\\components\\PlannerTab.tsx": {
+    "mtime": 1778906489.7768571,
+    "hash": "0e8239d0e02b95ee23a76dc6e03e3dac"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\hplc_standalone_cursor\\main.py": {
+    "mtime": 1777631889.9842167,
+    "hash": "92378234d81a644a286168bcac33709c"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\hplc_standalone_cursor\\patch.py": {
+    "mtime": 1778265298.6706214,
+    "hash": "6b14cd4696d412c5965aceb2f44e6dd2"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\qc_planner_full_export_7aad1ac5.md": {
+    "mtime": 1778907658.2299724,
+    "hash": "3f90d9ce8ac088f7d8c6d4ce640dbd99"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\README.md": {
+    "mtime": 1766934750.550948,
+    "hash": "26e5159df8e317bc29dfd36e2d1bd060"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\columns.txt": {
+    "mtime": 1767578623.2896895,
+    "hash": "93b496ffcdedf7600e010320bbcd01ad"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\Copy of DEC-W1_71f0ca1c.md": {
+    "mtime": 1778907658.342896,
+    "hash": "b71e804315386104650f3edba5de9ca2"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\Copy of Kitting card_bf393bc7.md": {
+    "mtime": 1778907661.0738137,
+    "hash": "48fa4c347f1ffc11e33631c52f7a1db5"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\dummy_append_31330c83.md": {
+    "mtime": 1778907661.0929697,
+    "hash": "1baaab8e057ad964d08619e38b47745b"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\dummy_import_66b9779d.md": {
+    "mtime": 1778907661.1069343,
+    "hash": "ae2a9e1bb1c24bc63c4e097e0f6a5134"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\dummy_mismatch_a5e28775.md": {
+    "mtime": 1778907661.1161106,
+    "hash": "e909049ea2a20588eae304ecb98e3ee2"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\perf_data_1000_020739a7.md": {
+    "mtime": 1778907661.2979796,
+    "hash": "e853b8aeafd63f78f96de8c0104bc1c9"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\perf_data_10000_d88a6e61.md": {
+    "mtime": 1778907662.8038237,
+    "hash": "b7e1b568ced4b2b8546b76b98349d0c0"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\perf_data_20000_bae30951.md": {
+    "mtime": 1778907666.0576625,
+    "hash": "239809dad1114890658bf8a3815a0296"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\perf_data_5000_a78431fe.md": {
+    "mtime": 1778907666.9364872,
+    "hash": "4de56fed117cfa9849da81770f6c51c9"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\perf_data_50000_7f77174b.md": {
+    "mtime": 1778907674.8164093,
+    "hash": "0e46b4139672307f4efb2516c1bd3192"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\qc_planner_full_export_4d771188.md": {
+    "mtime": 1778907675.103699,
+    "hash": "fd69835b7efccd4628dd3c15bc33e38c"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\supporting_documents\\QC_Planner_Presentation.html": {
+    "mtime": 1775700225.7082202,
+    "hash": "9064b7011bee1d06f28aee3ef9862963"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\QC_Product_Batch_Tests2_e86f534c.md": {
+    "mtime": 1778907675.1269188,
+    "hash": "6a29da23ee287345edb57599f1f5c776"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\graphify-out\\converted\\QC_Product_Batch_Tests3_c9481d46.md": {
+    "mtime": 1778907675.1453352,
+    "hash": "813c5fe59ac2fb519d28fb225451dd2d"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\backend\\requirements.txt": {
+    "mtime": 1778036275.1767774,
+    "hash": "f668873e1a85e5b5681b95d4b4e6eb95"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\frontend\\index.html": {
+    "mtime": 1774180178.2753768,
+    "hash": "ac72fb1fe87781a6a98ec53d31fae5c5"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\hplc_standalone_cursor\\index.html": {
+    "mtime": 1778638547.8476198,
+    "hash": "dca33c57e8ec273eb12ead139fa25654"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\web_app\\Planner\\index.html": {
+    "mtime": 1778038584.567488,
+    "hash": "8cc4bd47aba66a6ce1d414b28d13700e"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\supporting_documents\\allocation.pdf": {
+    "mtime": 1767502582.6757371,
+    "hash": "82ba534ecbf6be70a2e116cbb1aa5f5e"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\supporting_documents\\kitting.pdf": {
+    "mtime": 1767578914.2311864,
+    "hash": "4217c86650ae1f69382496271469ce47"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\app_icon.png": {
+    "mtime": 1770138886.793962,
+    "hash": "b05445a2d958f290f629f03bfe4679f5"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\python_app\\splash_screen.png": {
+    "mtime": 1770821611.276255,
+    "hash": "5256e71ebb277e3ce54c4b51ff0ace75"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\supporting_documents\\screenshots\\dashboard.png": {
+    "mtime": 1776305892.1473968,
+    "hash": "a35f993020b26ea9db15dc4fe177f9fd"
+  },
+  "D:\\Projects\\QC planner software\\QC_PLANNER\\QC_planner_antigravity-2\\supporting_documents\\screenshots\\user_management.png": {
+    "mtime": 1776305894.269979,
+    "hash": "4e797ff0b7d6557aca5a14475008ad10"
+  }
+}
